@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import type { Category, IncomeCategory } from '../types';
+import type { Category, CategoryKind, IncomeCategory, IncomeTreatment } from '../types';
+import { CATEGORY_KINDS, INCOME_TREATMENTS } from '../types';
+import { CATEGORY_KIND_LABELS, INCOME_TREATMENT_HINTS, INCOME_TREATMENT_LABELS, sourceTreatment, sourceTreatmentIsDerived } from '../lib/accounting';
 import { PALETTE, suggestedColor } from '../lib/colors';
 import { Sheet } from './Sheet';
 import { SegmentedControl } from './ui/SegmentedControl';
@@ -14,7 +16,7 @@ import { EmptyRow } from './Panel';
 
 type Kind = 'expense' | 'income';
 /** The fields CategoriesModal actually touches — both Category and IncomeCategory satisfy this structurally. */
-type Item = { id: string; name: string; icon: string; color: string; order: number };
+type Item = { id: string; name: string; icon: string; color: string; order: number; kind?: CategoryKind; treatment?: IncomeTreatment };
 
 /**
  * One place to create, rename, recolor, reorder, and delete both kinds of
@@ -46,6 +48,7 @@ export function CategoriesModal({
   const [newIcon, setNewIcon] = useState('tag');
   const [newIconTouched, setNewIconTouched] = useState(false);
   const [editing, setEditing] = useState<Item | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
 
   const items: Item[] = kind === 'expense' ? categories : incomeCategories;
   const ids = items.map((c) => c.id);
@@ -65,11 +68,17 @@ export function CategoriesModal({
 
   async function add() {
     if (!newName.trim()) return;
-    if (kind === 'expense') {
-      await addCategory({ name: newName, budget: 0, color: newColor, currency, icon: newIcon });
-    } else {
-      await addIncomeCategory({ name: newName, color: newColor, icon: newIcon });
+    try {
+      if (kind === 'expense') {
+        await addCategory({ name: newName, budget: 0, color: newColor, currency, icon: newIcon });
+      } else {
+        await addIncomeCategory({ name: newName, color: newColor, icon: newIcon });
+      }
+    } catch (e) {
+      setAddError(e instanceof Error ? e.message : 'Could not add that.');
+      return;
     }
+    setAddError(null);
     setNewName('');
     setNewColor(suggestedColor(items.length + 1));
     setNewIcon('tag');
@@ -125,6 +134,7 @@ export function CategoriesModal({
                 onChange={(e) => {
                   const next = e.target.value;
                   setNewName(next);
+                  setAddError(null);
                   if (!newIconTouched) setNewIcon(kind === 'expense' ? guessCategoryIcon(next) : guessIncomeIcon(next));
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && void add()}
@@ -167,9 +177,14 @@ export function CategoriesModal({
                 }}
               />
             </div>
+            {addError && (
+              <p role="alert" className="mt-2 text-[12px] text-over">
+                {addError} Names that differ only in capitals, spacing or punctuation count as the same.
+              </p>
+            )}
             {kind === 'expense' && (
               <p className="mt-2 text-[11.5px] text-faint">
-                New categories start unbudgeted — set a monthly amount from the Budget card.
+                New categories start unbudgeted and are added at the end — set a monthly amount from the Budget card.
               </p>
             )}
           </div>
@@ -178,15 +193,52 @@ export function CategoriesModal({
             {items.length === 0 ? (
               <EmptyRow>{kind === 'expense' ? 'No categories yet.' : 'No income sources yet.'}</EmptyRow>
             ) : (
-              <SortableList ids={ids} onReorder={handleReorder}>
+              <SortableList ids={ids} onReorder={handleReorder} labelOf={(id) => items.find((c) => c.id === id)?.name ?? "item"}>
                 <div className="divide-y divide-rule">
                   {items.map((c) => (
                     <SortableRow key={c.id} id={c.id}>
                       {(handle) => (
                         <div className="group flex items-center gap-2 bg-raised px-5 py-2.5">
-                          <DragHandle {...handle} />
+                          <DragHandle {...handle} visible label={`Reorder ${c.name}`} />
                           <IconBadge icon={iconFor(c.icon)} color={c.color} size={20} />
-                          <span className="min-w-0 flex-1 truncate text-[13.5px]">{c.name}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13.5px]">{c.name}</span>
+                            {kind === 'income' && (
+                              <span className="block truncate text-[11px] text-faint">
+                                {INCOME_TREATMENT_HINTS[sourceTreatment(c)]}
+                              </span>
+                            )}
+                          </span>
+                          {kind === 'expense' ? (
+                            <select
+                              value={c.kind ?? 'spending'}
+                              onChange={async (e) => {
+                                await updateCategory(c.id, { name: c.name, color: c.color, icon: c.icon, kind: e.target.value as CategoryKind });
+                                onChanged();
+                              }}
+                              aria-label={`What ${c.name} counts as`}
+                              className="max-w-[118px] shrink-0 rounded-lg border border-rule bg-transparent px-1.5 py-1 text-[11.5px] text-muted outline-none focus:border-brand"
+                            >
+                              {CATEGORY_KINDS.map((k) => (
+                                <option key={k} value={k}>{CATEGORY_KIND_LABELS[k]}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <select
+                              value={sourceTreatment(c)}
+                              onChange={async (e) => {
+                                await updateIncomeCategory(c.id, { name: c.name, color: c.color, icon: c.icon, treatment: e.target.value as IncomeTreatment });
+                                onChanged();
+                              }}
+                              aria-label={`What ${c.name} counts as`}
+                              title={sourceTreatmentIsDerived(c) ? 'Built-in default for this source — change it if it’s wrong for you' : undefined}
+                              className="max-w-[124px] shrink-0 rounded-lg border border-rule bg-transparent px-1.5 py-1 text-[11.5px] text-muted outline-none focus:border-brand"
+                            >
+                              {INCOME_TREATMENTS.map((t) => (
+                                <option key={t} value={t}>{INCOME_TREATMENT_LABELS[t]}</option>
+                              ))}
+                            </select>
+                          )}
                           <button
                             type="button"
                             onClick={() => setEditing(c)}

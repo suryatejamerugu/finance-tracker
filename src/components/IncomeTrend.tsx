@@ -8,9 +8,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Account, Category, Income, IncomeCategory, Settings } from '../types';
+import type { Category, IncomeCategory, Settings } from '../types';
 import { HIDDEN_AMOUNT, shortDate, shortMonthLabel, todayISO } from '../lib/money';
-import { filterByCurrency, live, REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
+import { REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
 import { resolveDistinctColors } from '../lib/colors';
 import { BarChart3 } from 'lucide-react';
 import { EmptyState, SpatialCard } from './ui/SpatialCard';
@@ -24,24 +24,21 @@ import { CategoriesModal } from './CategoriesModal';
  * this is still the one place income's own settings live.
  */
 export function IncomeTrend({
-  incomes,
-  accounts,
+  rows,
   categories,
   incomeCategories,
   currency,
-  homeCurrency,
   range,
   settings,
   onChanged,
   hideBalances,
 }: {
-  incomes: Income[];
-  accounts: Account[];
+  /** Earned-income rows already scoped to `currency` (selectors.incomeRows). */
+  rows: Array<{ date: string; amount: number; deleted: boolean; sourceId: string | null }>;
   categories: Category[];
   incomeCategories: IncomeCategory[];
   /** The dashboard's current currency lens. */
   currency: string;
-  homeCurrency: string;
   range: ReportRange;
   settings: Settings;
   onChanged: () => void;
@@ -49,7 +46,6 @@ export function IncomeTrend({
 }) {
   const { locale } = settings;
   const sourceName = new Map(incomeCategories.map((c) => [c.id, c.name]));
-  const rows = filterByCurrency(live(incomes), accounts, currency, homeCurrency);
   const chartSeries = useSeriesInteraction();
   const [managingCategories, setManagingCategories] = useState(false);
 

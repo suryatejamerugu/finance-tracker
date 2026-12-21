@@ -7,6 +7,7 @@ import { AnimatedNumber } from '../ui/AnimatedNumber';
 import { ProgressRing } from '../ui/ProgressRing';
 import { Sparkline } from '../ui/Sparkline';
 import { SpatialCard } from '../ui/SpatialCard';
+import { InfoTip } from '../ui/InfoTip';
 
 export interface Fmt {
   currency: string;
@@ -54,10 +55,12 @@ function monthLabels(month: ISOMonth, count: number, locale: string): string[] {
 }
 
 /**
- * The hero tile: this month's net cash flow, large, with its real six-month
- * history and how this month's income split between spending and what was
- * kept. The most important number on the page gets the most room and the
- * one travelling gradient edge.
+ * The hero tile: this month's income minus spending, large, with its real
+ * six-month history and how this month's income split between spending and
+ * what was kept. Below it, the separate cash view — money that actually
+ * entered and left your cash accounts — because the two differ whenever a
+ * card is used (purchase now, payment later). Definitions live in
+ * lib/accounting.ts; this only displays them.
  */
 export function NetFlowHero({
   summary,
@@ -85,11 +88,17 @@ export function NetFlowHero({
   return (
     <SpatialCard glow tilt={2.5} data-section="overview" aria-labelledby="net-title" className={`intro-rise flex flex-col p-5 sm:p-7 ${className}`} style={{ ['--i' as string]: 0 }}>
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="eyebrow">Net cash flow</div>
+        <div className="flex items-center gap-1.5">
+          <div className="eyebrow">Income − spending</div>
           <h2 id="net-title" className="sr-only">
-            Net cash flow
+            Income minus spending
           </h2>
+          <InfoTip label="What income minus spending means">
+            <strong className="text-ink">Income</strong> is earned money only — not transfers, refunds, rewards, loans or
+            credit-limit changes. <strong className="text-ink">Spending</strong> is purchases, interest and fees (net of refunds
+            and reimbursements), counted when you buy — paying a card later is not counted again. Cash moving in and out
+            of your bank accounts is shown separately below.
+          </InfoTip>
         </div>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium ${
@@ -121,7 +130,7 @@ export function NetFlowHero({
           height={86}
           color={positive ? 'var(--color-under)' : 'var(--color-over)'}
           baselineZero={false}
-          label={`Net cash flow over the last ${netHistory.length} months`}
+          label={`Income minus spending over the last ${netHistory.length} months`}
         />
         <div className="mt-1.5 flex justify-between text-[10.5px] text-faint" aria-hidden="true">
           {labels.map((l, i) => (
@@ -135,9 +144,9 @@ export function NetFlowHero({
       <div className="mt-5 border-t border-rule pt-4">
         <div className="mb-2 flex items-baseline justify-between gap-3 text-[12px]">
           <span className="text-muted">
-            In <span className="num font-medium text-under">{hidden ? HIDDEN_AMOUNT : formatMoney(summary.income, { currency, locale })}</span>
+            Income <span className="num font-medium text-under">{hidden ? HIDDEN_AMOUNT : formatMoney(summary.income, { currency, locale })}</span>
             <span className="mx-2 text-faint">·</span>
-            Out <span className="num font-medium text-ink">{hidden ? HIDDEN_AMOUNT : formatMoney(summary.spent, { currency, locale })}</span>
+            Spending <span className="num font-medium text-ink">{hidden ? HIDDEN_AMOUNT : formatMoney(summary.spent, { currency, locale })}</span>
           </span>
           {savingsRate !== null && (
             <span className="text-faint">
@@ -151,8 +160,31 @@ export function NetFlowHero({
           <div className="h-full bg-gradient-to-r from-under/70 to-under transition-[width] duration-1000 ease-[var(--ease-out-expo)]" style={{ width: `${incomeShare * 100}%` }} />
           <div className="h-full bg-gradient-to-r from-over/60 to-over/90 transition-[width] duration-1000 ease-[var(--ease-out-expo)]" style={{ width: `${(1 - incomeShare) * 100}%` }} />
         </div>
+        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12px] sm:grid-cols-4">
+          <Fact label="Net cash" value={summary.netCash} fmt={fmt} signed tone={summary.netCash >= 0 ? 'under' : 'over'}
+            tip="Money that actually entered your cash accounts minus money that left them. Moving money between your own bank accounts doesn't count; a card purchase counts when you pay the card." />
+          <Fact label="Cash in" value={summary.cashIn} fmt={fmt} />
+          <Fact label="Debt paid" value={summary.debtPayments} fmt={fmt}
+            tip="Credit card payments, loan principal repaid, and anything in a debt-repayment budget category." />
+          <Fact label="Saved" value={summary.savings} fmt={fmt}
+            tip="Transfers into savings or investment accounts, plus anything in a savings budget category." />
+        </dl>
       </div>
     </SpatialCard>
+  );
+}
+
+function Fact({ label, value, fmt, signed, tone, tip }: { label: string; value: number; fmt: Fmt; signed?: boolean; tone?: 'under' | 'over'; tip?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="flex items-center gap-1 text-faint">
+        {label}
+        {tip && <InfoTip label={`About ${label.toLowerCase()}`}>{tip}</InfoTip>}
+      </dt>
+      <dd className={`num mt-0.5 truncate font-medium ${tone === 'over' ? 'text-over' : tone === 'under' ? 'text-under' : 'text-ink'}`}>
+        {fmt.hidden ? HIDDEN_AMOUNT : formatMoney(value, { currency: fmt.currency, locale: fmt.locale, signed })}
+      </dd>
+    </div>
   );
 }
 
@@ -189,6 +221,11 @@ export function MetricTile({
           <h2 id={`${kind}-title`} className="eyebrow !text-muted">
             {isIncome ? 'Income' : 'Spending'}
           </h2>
+          <InfoTip label={isIncome ? 'What counts as income' : 'What counts as spending'}>
+            {isIncome
+              ? 'Earned income only: salary, dividends and other sources set to “earned income”. Transfers, refunds, rewards, reimbursements, loan money and credit-limit changes are not income.'
+              : 'Purchases, interest and fees in spending categories, minus refunds, reimbursements and cashback received this month. Card payments, transfers and debt or savings categories are not spending.'}
+          </InfoTip>
         </span>
         <span className="hidden sm:block">
           <DeltaChip current={value} previous={previous} goodWhenUp={isIncome} />
@@ -233,7 +270,9 @@ export function BudgetTile({
   const { currency, locale, hidden } = fmt;
   const money = (c: number) => formatMoney(c, { currency, locale });
   const hasBudget = summary.budgeted > 0;
-  const used = hasBudget ? summary.spent / summary.budgeted : 0;
+  // Only spending in categories that HAVE a budget uses it up — an
+  // unbudgeted category can't eat into a budget it was never part of.
+  const used = hasBudget ? summary.budgetUsed / summary.budgeted : 0;
   const over = summary.left < 0;
   const tone = !hasBudget ? 'brand' : over ? 'over' : used >= 0.85 ? 'amber' : 'under';
   const { elapsed, total } = monthProgress(month);

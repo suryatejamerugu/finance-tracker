@@ -239,4 +239,26 @@ eq('everything approved: nothing left but review-only items', integ.buildRepairP
   eq('identical lines within one export are flagged for review, never auto-removed', importPlan.findings.filter((f) => f.type === 'possible-duplicate').length, 1);
 }
 
+{
+  // Declining items: a skipped group and a declined reconnection leave every row untouched.
+  const skipped = integ.applyRepairPlan(
+    data,
+    plan,
+    {
+      approvedFindings: new Set(),
+      budgetChoices: {},
+      skipGroups: new Set([health.key]),
+      skipOrphans: new Set(plan.orphans.filter((o) => o.reconnectTo).map(integ.orphanKey)),
+    },
+    6000,
+  );
+  const healthIds = new Set(health.members.map((m) => m.id));
+  eq('a skipped group writes none of its rows', skipped.writes.categories.filter((c) => healthIds.has(c.id)).length, 0);
+  eq('a skipped group re-points none of its transactions', skipped.writes.expenses.filter((e) => healthIds.has(e.categoryId) && e.categoryId !== health.canonicalId).length, 0);
+  const covered = new Set(plan.groups.flatMap((g) => g.reconnectIds));
+  const declined = plan.orphans.filter((o) => o.reconnectTo && !covered.has(o.missingId)).map((o) => o.rowId);
+  eq('declined reconnections stay as they were', skipped.data.expenses.filter((e) => declined.includes(e.id)).map((e) => e.categoryId).join(), data.expenses.filter((e) => declined.includes(e.id)).map((e) => e.categoryId).join());
+  eq('other ready groups still merge', skipped.log.some((l) => l.includes('Groceries')), true);
+}
+
 process.exit(done() ? 1 : 0);

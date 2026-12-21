@@ -701,7 +701,13 @@ export interface RepairDecisions {
   budgetChoices: Record<string, Record<string, Cents>>;
   /** For groups with a type/treatment conflict: the value to keep. */
   settingChoices?: Record<string, string>;
+  /** Group keys you chose to leave exactly as they are. */
+  skipGroups?: Set<string>;
+  /** Orphan reconnections you declined, as `${field}:${missingId}` (see orphanKey). */
+  skipOrphans?: Set<string>;
 }
+
+export const orphanKey = (o: Pick<OrphanRef, 'field' | 'missingId'>) => `${o.field}:${o.missingId}`;
 
 export interface RepairChanges {
   data: Dataset;
@@ -757,7 +763,7 @@ export function applyRepairPlan(
   for (const g of plan.groups) {
     const choice = decisions.budgetChoices[g.key];
     const setting = decisions.settingChoices?.[g.key];
-    if ((g.budgetConflicts.length && !choice) || (g.settingConflict && !setting)) {
+    if (decisions.skipGroups?.has(g.key) || (g.budgetConflicts.length && !choice) || (g.settingConflict && !setting)) {
       for (const id of [...g.duplicateIds, ...g.reconnectIds, g.canonicalId]) blocked.add(`${g.table}:${id}`);
       continue;
     }
@@ -797,7 +803,7 @@ export function applyRepairPlan(
 
   // 2. Reconnect orphans that have reliable evidence.
   for (const o of plan.orphans) {
-    if (!o.reconnectTo) continue;
+    if (!o.reconnectTo || decisions.skipOrphans?.has(orphanKey(o))) continue;
     const table = o.field === 'sourceId' ? 'incomeCategories' : 'categories';
     if (blocked.has(`${table}:${o.missingId}`) || blocked.has(`${table}:${o.reconnectTo}`)) continue;
     remap[table].set(o.missingId, remap[table].get(o.reconnectTo) ?? o.reconnectTo);

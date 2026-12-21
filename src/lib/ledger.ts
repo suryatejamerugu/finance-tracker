@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, Transfer } from '../types';
 import { live } from './selectors';
 import { accountTypeMeta, iconFor } from './icons';
+import { aliasMap, buildMovements, MOVEMENT_LABELS, type MovementKind } from './accounting';
 
 /**
  * The unified, chronological view across Expenses/Incomes/Transfers —
@@ -33,6 +34,11 @@ export interface LedgerEntry {
   /** Category icon for an expense, income-category icon for an income, from-account type icon for a transfer. */
   icon: LucideIcon;
   color: string;
+  /** What this row means financially (lib/accounting.ts): "Card payment", "Refund", "Card purchase"… */
+  kind: MovementKind;
+  classification: string;
+  /** A transfer kept for the record but reversed — it no longer moves any balance. */
+  reversed: boolean;
 }
 
 export function buildLedger(
@@ -44,6 +50,19 @@ export function buildLedger(
   incomeCategories: IncomeCategory[] = [],
   homeCurrency = 'USD',
 ): LedgerEntry[] {
+  // Archived duplicates resolve to the category they were merged into.
+  const catAlias = aliasMap(categories);
+  const srcAlias = aliasMap(incomeCategories);
+  const canonCat = (id: string | null | undefined) => (id ? (catAlias.get(id) ?? id) : '');
+  const canonSrc = (id: string | null | undefined) => (id ? (srcAlias.get(id) ?? id) : '');
+  const moves = new Map(
+    buildMovements({ accounts, categories, incomeCategories, expenses, incomes, transfers }, homeCurrency).map((m) => [`${m.table}:${m.id}`, m]),
+  );
+  const classify = (table: string, id: string, fallback: MovementKind) => {
+    const m = moves.get(`${table}:${id}`);
+    const kind = m?.kind ?? fallback;
+    return { kind, classification: MOVEMENT_LABELS[kind], reversed: !!m?.reversed };
+  };
   const catById = new Map(categories.map((c) => [c.id, c]));
   const catName = new Map(categories.map((c) => [c.id, c.name]));
   const acctName = new Map(accounts.map((a) => [a.id, a.name]));
@@ -55,16 +74,17 @@ export function buildLedger(
   const FALLBACK_COLOR = '#9A9DA3';
 
   const expenseRows: LedgerEntry[] = live(expenses).map((e) => {
-    const category = catById.get(e.categoryId ?? '');
+    const category = catById.get(canonCat(e.categoryId));
     return {
+      ...classify('expenses', e.id, 'expense'),
       id: e.id,
       type: 'expense',
       date: e.date,
       name: e.name,
       amount: -e.amount,
-      detail: catName.get(e.categoryId ?? '') ?? 'Uncategorised',
+      detail: catName.get(canonCat(e.categoryId)) ?? 'Uncategorised',
       account: acctName.get(e.accountId ?? '') ?? null,
-      categoryId: e.categoryId ?? null,
+      categoryId: canonCat(e.categoryId) || null,
       accountId: e.accountId ?? null,
       toAccountId: null,
       note: e.text,
@@ -75,16 +95,17 @@ export function buildLedger(
   });
 
   const incomeRows: LedgerEntry[] = live(incomes).map((i) => {
-    const source = sourceById.get(i.sourceId ?? '');
+    const source = sourceById.get(canonSrc(i.sourceId));
     return {
+      ...classify('incomes', i.id, 'income'),
       id: i.id,
       type: 'income',
       date: i.date,
       name: i.name,
       amount: i.amount,
-      detail: sourceName.get(i.sourceId ?? '') ?? 'Uncategorised',
+      detail: sourceName.get(canonSrc(i.sourceId)) ?? 'Uncategorised',
       account: acctName.get(i.accountId ?? '') ?? null,
-      categoryId: i.sourceId ?? null,
+      categoryId: canonSrc(i.sourceId) || null,
       accountId: i.accountId ?? null,
       toAccountId: null,
       note: '',
@@ -97,6 +118,7 @@ export function buildLedger(
   const transferRows: LedgerEntry[] = live(transfers).map((t) => {
     const fromAccount = acctById.get(t.fromAccountId ?? '');
     return {
+      ...classify('transfers', t.id, 'transfer'),
       id: t.id,
       type: 'transfer',
       date: t.date,

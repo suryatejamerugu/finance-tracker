@@ -106,8 +106,13 @@ export function EditNameColorModal({
   const [fixingBalance, setFixingBalance] = useState(false);
   const [currentOwedInput, setCurrentOwedInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const isCreditCard = Boolean(accountAmounts) && type === 'credit_card';
+  // A loan already stored in the "owed is negative" convention keeps it. One
+  // stored the older way (positive) is left exactly as it was, so renaming a
+  // loan can never flip its balance; the data check flags it for review.
+  const owedConvention = isCreditCard || (Boolean(accountAmounts) && type === 'loan' && (accountAmounts?.initialAmount ?? 0) <= 0);
 
   async function save() {
     if (!name.trim() || saving) return;
@@ -125,7 +130,7 @@ export function EditNameColorModal({
           result.initialAmount = targetBalance - netSinceStart;
         } else {
           const amt = Math.abs(parseAmount(amountInput) ?? 0);
-          result.initialAmount = isCreditCard ? -amt : amt;
+          result.initialAmount = owedConvention ? -amt : amt;
         }
         result.creditLimit = creditLimitInput.trim() ? (parseAmount(creditLimitInput) ?? null) : null;
         result.statementDay = parseDay(statementDayInput);
@@ -133,6 +138,8 @@ export function EditNameColorModal({
       }
       await onSave(result);
       onClose();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : 'Could not save that.');
     } finally {
       setSaving(false);
     }
@@ -191,7 +198,7 @@ export function EditNameColorModal({
           {accountAmounts && (
             <div>
               <span className="mb-1.5 block text-[12px] text-faint">
-                {isCreditCard ? 'Amount already owed at the start' : 'Starting balance'}
+                {owedConvention ? 'Amount already owed at the start' : 'Starting balance'}
               </span>
               <div
                 className={`flex items-baseline gap-2 rounded-lg border border-rule bg-paper px-3 py-2 ${
@@ -204,7 +211,7 @@ export function EditNameColorModal({
                   onChange={(e) => setAmountInput(e.target.value)}
                   inputMode="decimal"
                   placeholder="0.00"
-                  aria-label={isCreditCard ? 'Amount already owed at the start' : 'Starting balance'}
+                  aria-label={owedConvention ? 'Amount already owed at the start' : 'Starting balance'}
                   disabled={fixingBalance}
                   className="num w-full bg-transparent text-[15px] outline-none placeholder:text-faint"
                 />
@@ -320,6 +327,11 @@ export function EditNameColorModal({
           )}
         </div>
 
+        {saveError && (
+          <p role="alert" className="mt-3 text-[13px] text-over">
+            {saveError}
+          </p>
+        )}
         <button
           type="button"
           onClick={() => void save()}

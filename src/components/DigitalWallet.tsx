@@ -247,8 +247,11 @@ export function DigitalWallet({
               const prevOpen = i > 0 && open === rows[i - 1].status.account.id;
               const last = i === rows.length - 1;
               const meta = accountTypeMeta(account.type);
-              const shown = r.cc ? r.cc.owed : r.status.balance;
+              // A card that was overpaid shows its credit, not a bare $0 owed.
+              const inCredit = !!r.cc && r.cc.owed === 0 && r.cc.creditBalance > 0;
+              const shown = r.cc ? (inCredit ? r.cc.creditBalance : r.cc.owed) : r.status.balance;
               const negative = r.cc ? r.cc.owed > 0 : r.status.balance < 0;
+              const ccLabel = inCredit ? 'credit' : 'owed';
               const utilization = r.cc && r.cc.creditLimit ? Math.min(1, r.cc.owed / r.cc.creditLimit) : null;
               return (
                 <li
@@ -266,7 +269,7 @@ export function DigitalWallet({
                     role="button"
                     tabIndex={0}
                     aria-expanded={isOpen}
-                    aria-label={`${account.name}, ${meta.label}, ${r.cc ? 'owed' : 'balance'} ${money(shown, account.currency)}`}
+                    aria-label={`${account.name}, ${meta.label}, ${r.cc ? ccLabel : 'balance'} ${money(shown, account.currency)}`}
                     onClick={() => setOpen(isOpen ? null : account.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -294,7 +297,7 @@ export function DigitalWallet({
                         </div>
                         <span className="shrink-0 text-right">
                           <span className={`figure block text-[19px] ${negative ? 'text-[#ffc2cc]' : ''}`}>{money(shown, account.currency)}</span>
-                          <span className="block text-[10.5px] text-white/65">{r.cc ? 'owed' : account.currency}</span>
+                          <span className="block text-[10.5px] text-white/65">{r.cc ? ccLabel : account.currency}</span>
                         </span>
                       </div>
 
@@ -393,7 +396,9 @@ export function DigitalWallet({
                         </span>
                       </span>
                       <span className={`num text-[14px] font-semibold ${(r.cc ? r.cc.owed > 0 : r.status.balance < 0) ? 'text-over' : 'text-ink'}`}>
-                        {money(r.cc ? r.cc.owed : r.status.balance, r.status.account.currency)}
+                        {r.cc && r.cc.owed === 0 && r.cc.creditBalance > 0
+                          ? `${money(r.cc.creditBalance, r.status.account.currency)} credit`
+                          : money(r.cc ? r.cc.owed : r.status.balance, r.status.account.currency)}
                       </span>
                       <button type="button" onClick={() => setEditing(r.status.account)} aria-label={`Edit ${r.status.account.name}`} className="reveal p-2 -m-1 text-faint hover:text-brand">
                         <Pencil size={13} aria-hidden="true" />

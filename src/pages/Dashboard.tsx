@@ -2,18 +2,19 @@ import { useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
 import {
+  accountStatusesFrom,
   allocatedByAccount,
   availableCurrencies,
   balanceSheet,
-  buildAccountStatuses,
-  buildCategoryStatuses,
-  donutByCategory,
+  categoryStatusesFrom,
+  donutFrom,
   goalAllocations,
   live,
-  monthlyTotals,
-  monthSummary,
+  monthlySeries,
+  monthSummaryFrom,
   upcomingBills,
 } from '../lib/selectors';
+import { buildMovements } from '../lib/accounting';
 import { currentMonth, shiftMonth, todayISO } from '../lib/money';
 import { scrollToSection, useCommandHandler, useScrollSpy, type SectionId } from '../lib/commands';
 import { AddModal, type AddKind, type EditingRow } from '../components/AddModal';
@@ -147,18 +148,20 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const currencies = availableCurrencies(data.accounts, settings.currency);
   const currency = currencies.includes(currencyLens) ? currencyLens : settings.currency;
 
-  const categoryStatuses = buildCategoryStatuses(data.categories, data.expenses, data.accounts, month, currency, settings.currency);
-  const accountStatuses = buildAccountStatuses(data.accounts, data.expenses, data.incomes, data.transfers);
-  const summary = monthSummary(categoryStatuses, data.expenses, data.incomes, data.accounts, month, currency, settings.currency);
-  const slices = donutByCategory(data.categories, data.expenses, data.accounts, month, currency, settings.currency);
+  // One classification pass; every figure below is read from it (lib/accounting.ts).
+  const movements = buildMovements(data, settings.currency);
+  const categoryStatuses = categoryStatusesFrom(data.categories, movements, month, currency);
+  const accountStatuses = accountStatusesFrom(data.accounts, movements);
+  const summary = monthSummaryFrom(categoryStatuses, movements, month, currency);
+  const slices = donutFrom(data.categories, movements, month, currency);
 
   const isEmpty = data.expenses.length === 0 && data.incomes.length === 0 && data.transfers.length === 0;
   const allocations = goalAllocations(liveSavingsGoals, accountStatuses);
   const goalsByAccount = allocatedByAccount(liveSavingsGoals, allocations);
 
   // Real history for the sparklines — the six months ending at the one being viewed.
-  const incomeHistory = monthlyTotals(data.incomes, data.accounts, month, HISTORY_MONTHS, currency, settings.currency);
-  const spendHistory = monthlyTotals(data.expenses, data.accounts, month, HISTORY_MONTHS, currency, settings.currency);
+  const incomeHistory = monthlySeries(movements, month, HISTORY_MONTHS, currency, 'income');
+  const spendHistory = monthlySeries(movements, month, HISTORY_MONTHS, currency, 'spending');
   const netHistory = incomeHistory.map((v, i) => v - spendHistory[i]);
 
   const sheet = balanceSheet(accountStatuses, currency);
@@ -299,6 +302,8 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           incomeCategories={liveIncomeCategories}
           currency={currency}
           editing={modal.editing ?? null}
+          balances={new Map(accountStatuses.map((st) => [st.account.id, st.balance]))}
+          recentExpenses={live(data.expenses).sort((a, b) => b.date.localeCompare(a.date))}
           onClose={() => setModal(null)}
           onSaved={onChanged}
         />

@@ -7,9 +7,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Account, Category, Expense, Settings } from '../types';
+import type { Category, Settings } from '../types';
 import { HIDDEN_AMOUNT, shortDate, shortMonthLabel, todayISO } from '../lib/money';
-import { filterByCurrency, live, REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
+import { REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
 import { resolveDistinctColors } from '../lib/colors';
 import { BarChart3 } from 'lucide-react';
 import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
@@ -21,28 +21,24 @@ import { AXIS, chartTooltip, InteractiveLegend, useSeriesInteraction } from './c
  * entirely onto the Reports page so the range picker there controls it.
  */
 export function SpendingTrend({
-  expenses,
+  rows,
   categories,
-  accounts,
   currency,
-  homeCurrency,
   range,
   settings,
   hideBalances,
 }: {
-  expenses: Expense[];
+  /** Net spending rows already scoped to `currency` (selectors.spendingRows): refunds are negative. */
+  rows: Array<{ date: string; amount: number; deleted: boolean; categoryId: string | null }>;
   categories: Category[];
-  accounts: Account[];
   /** The dashboard's current currency lens. */
   currency: string;
-  homeCurrency: string;
   range: ReportRange;
   settings: Settings;
   hideBalances?: boolean;
 }) {
   const { locale } = settings;
   const catName = new Map(categories.map((c) => [c.id, c.name]));
-  const rows = filterByCurrency(live(expenses), accounts, currency, homeCurrency);
   const chartSeries = useSeriesInteraction();
 
   const { data, series, granularity } = trendBuckets(rows, range, todayISO(), (e) => catName.get(e.categoryId ?? '') ?? null);

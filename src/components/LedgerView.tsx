@@ -19,6 +19,7 @@ import {
   monthSummary as computeMonthSummary,
   type MonthSummary,
 } from '../lib/selectors';
+import { KindBadge } from './ui/KindBadge';
 import { formatMoney, HIDDEN_AMOUNT, monthLabel, parseAmount, todayISO } from '../lib/money';
 import { softDelete } from '../lib/store';
 import { EmptyRow } from './Panel';
@@ -169,10 +170,10 @@ export function LedgerView({
     const sameAsDashboard = pdfMonth === month && pdfCurrency === currency;
     const statuses = sameAsDashboard
       ? categoryStatuses
-      : buildCategoryStatuses(categories, expenses, accounts, pdfMonth, pdfCurrency, homeCurrency);
+      : buildCategoryStatuses(categories, expenses, accounts, pdfMonth, pdfCurrency, homeCurrency, { incomes, transfers, incomeCategories });
     const summary = sameAsDashboard
       ? monthSummary
-      : computeMonthSummary(statuses, expenses, incomes, accounts, pdfMonth, pdfCurrency, homeCurrency);
+      : computeMonthSummary(statuses, expenses, incomes, accounts, pdfMonth, pdfCurrency, homeCurrency, { transfers, categories, incomeCategories });
     // jsPDF/jspdf-autotable are a meaningful chunk of weight (plus the
     // html2canvas they pull in transitively) that nobody needs just to open
     // the app — deferred here so only someone who actually exports a PDF
@@ -485,7 +486,7 @@ export function LedgerView({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-[13.5px] font-medium text-ink">{e.name}</span>
-                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${TYPE_BADGE[e.type]}`}>{TYPE_LABEL[e.type]}</span>
+                      <KindBadge kind={e.kind} reversed={e.reversed} fallbackClass={TYPE_BADGE[e.type]} />
                     </div>
                     <div className="truncate text-[11.5px] text-faint">{[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}</div>
                   </div>

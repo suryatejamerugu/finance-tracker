@@ -22,7 +22,6 @@ const TYPE_TABLE: Record<LedgerEntryType, 'expenses' | 'incomes' | 'transfers'> 
   income: 'incomes',
   transfer: 'transfers',
 };
-const TYPE_LABEL: Record<LedgerEntryType, string> = { expense: 'Expense', income: 'Income', transfer: 'Transfer' };
 const TYPE_STYLE: Record<LedgerEntryType, { badge: string; icon: typeof ArrowUpRight; amount: string }> = {
   expense: { badge: 'bg-over text-paper', icon: ArrowUpRight, amount: 'text-ink' },
   income: { badge: 'bg-under text-paper', icon: ArrowDownLeft, amount: 'text-under' },
@@ -154,7 +153,7 @@ export function RecentActivity({
                   </span>
                   <span className="shrink-0 text-right">
                     <span className={`num block text-[14px] font-semibold ${style.amount}`}>{amount}</span>
-                    <span className="block text-[10.5px] text-faint">{TYPE_LABEL[e.type]}</span>
+                    <span className={`block text-[10.5px] ${e.reversed ? "text-faint line-through" : "text-faint"}`}>{e.classification}{e.reversed && <span className="sr-only"> (reversed)</span>}</span>
                   </span>
                   <ChevronDown
                     size={15}

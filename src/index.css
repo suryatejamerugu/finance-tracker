@@ -508,6 +508,28 @@
     animation: row-out 0.24s var(--ease-out-quint) forwards;
     pointer-events: none;
   }
+
+  /* Reorder mode: a slight alternating sway says "these can move now"
+     (iOS home-screen style). Off under Minimal motion / reduced motion. */
+  /* Reorder mode: a soft breathing glow marks cards as movable. It animates
+     colour only — no rotation or scaling — so drag measurements (especially
+     keyboard moves between grid cells) stay exact. */
+  .arrange-pulse {
+    animation: arrange-pulse 1.6s ease-in-out infinite alternate;
+  }
+  .arrange-lift {
+    box-shadow: 0 24px 50px -18px rgb(0 0 0 / 0.65), 0 0 0 1.5px var(--color-accent);
+    cursor: grabbing;
+  }
+}
+
+@keyframes arrange-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 0%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
 }
 
 /* Sparklines draw left-to-right; the latest-value marker lands after. */

@@ -1,7 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sheet } from './Sheet';
-import type { Account, AccountType, Category, Expense, Income, IncomeCategory, Transfer } from '../types';
-import { parseAmount, todayISO } from '../lib/money';
+import type {
+  Account,
+  AccountType,
+  Category,
+  Cents,
+  Expense,
+  ExpenseKind,
+  Income,
+  IncomeCategory,
+  IncomeTreatment,
+  Transfer,
+  TransferKind,
+} from '../types';
+import { EXPENSE_KINDS, INCOME_TREATMENTS } from '../types';
+import { formatMoney, parseAmount, todayISO } from '../lib/money';
+import {
+  EXPENSE_KIND_LABELS,
+  INCOME_TREATMENT_HINTS,
+  INCOME_TREATMENT_LABELS,
+  previewTransfer,
+  sourceTreatment,
+  suggestTransferKind,
+  TRANSFER_KIND_EFFECT,
+  TRANSFER_KIND_LABELS,
+} from '../lib/accounting';
 import { addAccount, addExpense, addIncome, addTransfer, updateExpense, updateIncome, updateTransfer } from '../lib/store';
 import { PALETTE, suggestedColor } from '../lib/colors';
 import { CURRENCIES, currencySymbol } from '../lib/currency';
@@ -44,6 +67,8 @@ export function AddModal({
   incomeCategories,
   currency,
   editing,
+  balances,
+  recentExpenses = [],
   onClose,
   onSaved,
 }: {
@@ -54,6 +79,10 @@ export function AddModal({
   /** The dashboard's current currency lens — the default for a new account, and the budget slot a new category's initial number is saved into. */
   currency: string;
   editing?: EditingRow | null;
+  /** Current balance per account id, for the transfer form's before → after preview. */
+  balances?: Map<string, Cents>;
+  /** Recent expenses a refund can be linked to (newest first). */
+  recentExpenses?: Expense[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -87,6 +116,21 @@ export function AddModal({
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
 
+  // Classification. Unset/'' means "use the default rule" (source treatment / account types).
+  const editingTransfer = kind === 'transfer' ? (editing as Transfer | null | undefined) : null;
+  const editingIncome = kind === 'income' ? (editing as Income | null | undefined) : null;
+  const [expenseKind, setExpenseKind] = useState<ExpenseKind>(
+    (kind === 'expense' && (editing as Expense | null | undefined)?.kind) || 'purchase',
+  );
+  const [incomeKind, setIncomeKind] = useState<IncomeTreatment | ''>(editingIncome?.kind ?? '');
+  const [creditCategoryId, setCreditCategoryId] = useState(editingIncome?.categoryId ?? '');
+  const [refundOf, setRefundOf] = useState(editingIncome?.refundOf ?? '');
+  const [transferKind, setTransferKind] = useState<TransferKind | ''>(editingTransfer?.kind ?? '');
+  const [interest, setInterest] = useState(editingTransfer?.interest != null ? (editingTransfer.interest / 100).toFixed(2) : '');
+  const [fees, setFees] = useState(editingTransfer?.fees != null ? (editingTransfer.fees / 100).toFixed(2) : '');
+  const [transferCategoryId, setTransferCategoryId] = useState(editingTransfer?.categoryId ?? '');
+  const [reversed, setReversed] = useState(!!editingTransfer?.reversed);
+
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const fromCurrency = kind === 'transfer' ? (accountById.get(accountId)?.currency ?? null) : null;
   const toAccounts = kind === 'transfer' ? accounts.filter((a) => !fromCurrency || a.currency === fromCurrency) : accounts;
@@ -97,6 +141,33 @@ export function AddModal({
   }, []);
 
   const cents = parseAmount(amount);
+
+  // Transfer classification, suggested from the two account types.
+  const fromAccount = accountById.get(accountId) ?? null;
+  const toAccount = accountById.get(toAccountId) ?? null;
+  const suggestion = suggestTransferKind(fromAccount, toAccount);
+  const effectiveTransferKind: TransferKind | null = transferKind || (suggestion.ambiguous ? null : suggestion.kind);
+  const transferOptions = [...new Set<TransferKind>([...suggestion.options, ...(transferKind ? [transferKind] : [])])];
+  const charges = (parseAmount(interest) ?? 0) + (parseAmount(fees) ?? 0);
+  const preview =
+    kind === 'transfer' && effectiveTransferKind && cents
+      ? previewTransfer(fromAccount, toAccount, Math.abs(cents), effectiveTransferKind, effectiveTransferKind === 'loan_repayment' ? charges : 0)
+      : [];
+  // When editing, the row's own current effect is already inside `balances`;
+  // take it out so "before" means "without this transfer".
+  const ownEffect = (id: string): Cents => {
+    if (!editingTransfer || editingTransfer.reversed) return 0;
+    let d = 0;
+    const ownCharges = editingTransfer.kind === 'loan_repayment' ? (editingTransfer.interest ?? 0) + (editingTransfer.fees ?? 0) : 0;
+    if (editingTransfer.fromAccountId === id) d -= editingTransfer.amount;
+    if (editingTransfer.toAccountId === id) d += editingTransfer.amount - ownCharges;
+    return d;
+  };
+  const source = incomeCategories.find((c) => c.id === sourceId) ?? null;
+  const sourceDefault = sourceTreatment(source);
+  const effectiveIncomeKind: IncomeTreatment = incomeKind || sourceDefault;
+  const isCredit = effectiveIncomeKind === 'refund' || effectiveIncomeKind === 'reimbursement' || effectiveIncomeKind === 'reward';
+  const refundCandidates = recentExpenses.filter((e) => !e.deleted && (accountById.get(e.accountId ?? '')?.currency ?? currency) === rowCurrency).slice(0, 60);
 
   async function save() {
     if (!name.trim()) {
@@ -112,11 +183,20 @@ export function AddModal({
     const value = cents ?? 0;
     try {
       if (kind === 'expense') {
-        const input = { name, amount: value, date, categoryId: categoryId || null, accountId: accountId || null, text };
+        const input = { name, amount: value, date, categoryId: categoryId || null, accountId: accountId || null, text, kind: expenseKind };
         if (editing) await updateExpense(editing.id, input);
         else await addExpense(input);
       } else if (kind === 'income') {
-        const input = { name, amount: value, date, accountId: accountId || null, sourceId: sourceId || null };
+        const input = {
+          name,
+          amount: value,
+          date,
+          accountId: accountId || null,
+          sourceId: sourceId || null,
+          kind: incomeKind || null,
+          categoryId: isCredit ? creditCategoryId || null : null,
+          refundOf: isCredit ? refundOf || null : null,
+        };
         if (editing) await updateIncome(editing.id, input);
         else await addIncome(input);
       } else if (kind === 'transfer') {
@@ -124,17 +204,30 @@ export function AddModal({
           setError('From and To must be different accounts');
           return;
         }
+        if (!effectiveTransferKind) {
+          setError(`Choose what this is — money moving from a credit card can be a cash advance or a refund of a credit balance.`);
+          return;
+        }
+        const loanParts = effectiveTransferKind === 'loan_repayment';
         const input = {
           name,
           amount: value,
           date,
           fromAccountId: accountId || null,
           toAccountId: toAccountId || null,
+          // Stored only when it isn't simply what the account types imply,
+          // so a plain transfer stays "derived" and follows the accounts.
+          kind: transferKind && (transferKind !== suggestion.kind || suggestion.ambiguous) ? transferKind : suggestion.ambiguous ? effectiveTransferKind : null,
+          interest: loanParts && interest.trim() ? (parseAmount(interest) ?? 0) : null,
+          fees: loanParts && fees.trim() ? (parseAmount(fees) ?? 0) : null,
+          categoryId: transferCategoryId || null,
+          reversed,
         };
         if (editing) await updateTransfer(editing.id, input);
         else await addTransfer(input);
       } else {
-        const initialAmount = accountType === 'credit_card' ? -Math.abs(value) : value;
+        // Cards and loans store what's owed as a negative balance.
+        const initialAmount = accountType === 'credit_card' || accountType === 'loan' ? -Math.abs(value) : value;
         await addAccount({ name, initialAmount, color, currency: accountCurrency, type: accountType });
       }
     } catch (err) {
@@ -149,7 +242,7 @@ export function AddModal({
   const title = editing ? EDIT_LABELS[kind] : ADD_LABELS[kind];
   const amountLabel =
     kind === 'account'
-      ? accountType === 'credit_card'
+      ? accountType === 'credit_card' || accountType === 'loan'
         ? 'Amount already owed at the start'
         : 'Initial amount'
       : 'Amount';
@@ -223,6 +316,20 @@ export function AddModal({
             </select>
           )}
 
+          {kind === 'expense' && (
+            <label className="block">
+              <span className="mb-1 block text-[12px] text-faint">Type</span>
+              <select value={expenseKind} onChange={(e) => setExpenseKind(e.target.value as ExpenseKind)} aria-label="Expense type" className={field}>
+                {EXPENSE_KINDS.map((k) => (
+                  <option key={k} value={k}>{EXPENSE_KIND_LABELS[k]}</option>
+                ))}
+              </select>
+              {expenseKind === 'adjustment' && (
+                <span className="mt-1 block text-[11.5px] text-faint">Corrects the account balance only — not counted as spending or in any budget.</span>
+              )}
+            </label>
+          )}
+
           {kind === 'income' && (
             <select
               value={sourceId}
@@ -235,6 +342,40 @@ export function AddModal({
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
+          )}
+
+          {kind === 'income' && (
+            <div className="rounded-xl border border-rule bg-raised/30 p-3">
+              <label className="block">
+                <span className="mb-1 block text-[12px] text-faint">Counts as</span>
+                <select value={incomeKind} onChange={(e) => setIncomeKind(e.target.value as IncomeTreatment | '')} aria-label="Counts as" className={field}>
+                  <option value="">Same as the source — {INCOME_TREATMENT_LABELS[sourceDefault]}</option>
+                  {INCOME_TREATMENTS.map((t) => (
+                    <option key={t} value={t}>{INCOME_TREATMENT_LABELS[t]}</option>
+                  ))}
+                </select>
+              </label>
+              <p className="mt-1.5 text-[11.5px] text-faint">{INCOME_TREATMENT_HINTS[effectiveIncomeKind]}</p>
+              {isCredit && (
+                <div className="mt-2 grid gap-2">
+                  <select value={refundOf} onChange={(e) => setRefundOf(e.target.value)} aria-label="Refund of which purchase" className={field}>
+                    <option value="">Not linked to a purchase</option>
+                    {refundCandidates.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.date} · {e.name} · {formatMoney(e.amount, { currency: rowCurrency })}
+                      </option>
+                    ))}
+                  </select>
+                  <select value={creditCategoryId} onChange={(e) => setCreditCategoryId(e.target.value)} aria-label="Credit back to category" className={field}>
+                    <option value="">{refundOf ? 'Same category as the purchase' : 'No category'}</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <p className="text-[11.5px] text-faint">Reduces spending in the month it arrives, in this category.</p>
+                </div>
+              )}
+            </div>
           )}
 
           {(kind === 'expense' || kind === 'income' || kind === 'transfer') && (
@@ -276,6 +417,90 @@ export function AddModal({
               No other {fromCurrency} account to transfer to yet — cross-currency transfers aren't
               supported directly. Log an expense here and an income on the other account instead.
             </p>
+          )}
+
+          {kind === 'transfer' && (
+            <div className="rounded-xl border border-rule bg-raised/30 p-3">
+              <label className="block">
+                <span className="mb-1 flex items-center justify-between text-[12px] text-faint">
+                  <span>What is this?</span>
+                  {!transferKind && !suggestion.ambiguous && fromAccount && toAccount && <span className="text-brand">Suggested from the account types</span>}
+                </span>
+                <select
+                  value={transferKind || (suggestion.ambiguous ? '' : suggestion.kind)}
+                  onChange={(e) => setTransferKind(e.target.value as TransferKind)}
+                  aria-label="Transfer type"
+                  aria-invalid={suggestion.ambiguous && !transferKind}
+                  className={field}
+                >
+                  {suggestion.ambiguous && !transferKind && <option value="">Choose…</option>}
+                  {transferOptions.map((k) => (
+                    <option key={k} value={k}>{TRANSFER_KIND_LABELS[k]}</option>
+                  ))}
+                </select>
+              </label>
+              {effectiveTransferKind ? (
+                <p className="mt-1.5 text-[11.5px] text-faint">{TRANSFER_KIND_EFFECT[effectiveTransferKind]}</p>
+              ) : (
+                <p className="mt-1.5 text-[11.5px] text-amber">Money leaving a credit card could be a cash advance or the issuer refunding a credit balance — choose which.</p>
+              )}
+
+              {effectiveTransferKind === 'loan_repayment' && (
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <input value={interest} onChange={(e) => setInterest(e.target.value)} inputMode="decimal" placeholder="Interest (optional)" aria-label="Interest portion" className={field} />
+                  <input value={fees} onChange={(e) => setFees(e.target.value)} inputMode="decimal" placeholder="Fees (optional)" aria-label="Fees portion" className={field} />
+                  <p className="col-span-2 text-[11.5px] text-faint">
+                    {interest.trim() || fees.trim()
+                      ? `Principal ${formatMoney(Math.max(0, Math.abs(cents ?? 0) - charges), { currency: rowCurrency })} reduces the loan; the rest is spending.`
+                      : 'Leave blank if you don’t know the split — the full payment then reduces the loan and nothing is invented.'}
+                  </p>
+                </div>
+              )}
+
+              <select value={transferCategoryId} onChange={(e) => setTransferCategoryId(e.target.value)} aria-label="Budget category for this transfer" className={`${field} mt-2`}>
+                <option value="">Not part of a budget</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>Counts toward: {c.name}</option>
+                ))}
+              </select>
+
+              {editing && (
+                <label className="mt-2 flex items-center gap-2 text-[12.5px] text-muted">
+                  <input type="checkbox" checked={reversed} onChange={(e) => setReversed(e.target.checked)} className="accent-[var(--color-accent)]" />
+                  Reversed / bounced — keep it in history but undo its effect on balances
+                </label>
+              )}
+
+              {preview.length > 0 && !reversed && (
+                <div className="mt-3 border-t border-rule pt-2.5" aria-live="polite">
+                  <div className="mb-1.5 text-[11.5px] font-medium text-muted">What changes when you save</div>
+                  <ul className="space-y-1.5">
+                    {preview.map((p) => {
+                      const before = (balances?.get(p.account.id) ?? 0) - ownEffect(p.account.id);
+                      const fmt = (c: Cents) => formatMoney(c, { currency: p.account.currency });
+                      const liability = p.account.type === 'credit_card' || p.account.type === 'loan';
+                      return (
+                        <li key={p.account.id} className="flex items-baseline justify-between gap-2 text-[12px]">
+                          <span className="min-w-0 truncate text-ink">
+                            {p.account.name} <span className="text-faint">· {p.note}</span>
+                          </span>
+                          {balances && (
+                            <span className="num shrink-0 text-muted">
+                              {liability ? `owed ${fmt(Math.max(0, -before))} → ${fmt(Math.max(0, -(before + p.delta)))}` : `${fmt(before)} → ${fmt(before + p.delta)}`}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-1.5 text-[11px] text-faint">
+                    {effectiveTransferKind === 'loan_repayment' && charges > 0
+                      ? `Income doesn’t change; ${formatMoney(charges, { currency: rowCurrency })} of interest and fees counts as spending.`
+                      : 'Income and spending don’t change.'}
+                  </p>
+                </div>
+              )}
+            </div>
           )}
 
           {kind === 'expense' && (

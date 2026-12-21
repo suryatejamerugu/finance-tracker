@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Pencil, PieChart, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpDown, Check, GripVertical, Pencil, PieChart, Plus, Trash2 } from 'lucide-react';
 import type { Category, CategoryStatus, IncomeCategory, Settings } from '../types';
 import { formatMoney, HIDDEN_AMOUNT, parseAmount } from '../lib/money';
 import { reorder, setCategoryBudget, softDelete, updateCategory } from '../lib/store';
 import { iconFor } from '../lib/icons';
 import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
 import { SegmentedControl } from './ui/SegmentedControl';
-import { DragHandle, SortableList, SortableRow } from './dnd';
+import { SortableList, SortableRow } from './dnd';
+import { CATEGORY_KIND_LABELS } from '../lib/accounting';
 import { EditNameColorModal } from './EditNameColorModal';
 import { CategoriesModal } from './CategoriesModal';
 
@@ -55,7 +56,21 @@ export function CategoryGallery({
   const [editing, setEditing] = useState<Category | null>(null);
   const [managing, setManaging] = useState<'income' | 'expense' | null>(null);
   const [drawn, setDrawn] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  // Optimistic order while a reorder is being saved, so a dropped card never
+  // flashes back to its old place before the database write lands.
+  const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+  const arrangeButton = useRef<HTMLButtonElement>(null);
   const isThis = tab === 'This Month';
+  const byId = new Map(statuses.map((s) => [s.category.id, s]));
+  const orderedIds = (() => {
+    const ids = statuses.map((s) => s.category.id);
+    if (!pendingOrder) return ids;
+    const known = pendingOrder.filter((id) => byId.has(id));
+    return [...known, ...ids.filter((id) => !known.includes(id))];
+  })();
+  const ordered = orderedIds.map((id) => byId.get(id) as CategoryStatus);
 
   useEffect(() => {
     const t = requestAnimationFrame(() => setDrawn(true));
@@ -69,8 +84,26 @@ export function CategoryGallery({
   }
 
   async function handleReorder(nextIds: string[]) {
+    setPendingOrder(nextIds);
     await reorder('categories', nextIds);
     onChanged();
+    setSavedNote('Order saved');
+  }
+
+  useEffect(() => {
+    // Once the saved order comes back from the database, drop the optimistic copy.
+    if (pendingOrder && statuses.map((s) => s.category.id).join() === pendingOrder.filter((id) => byId.has(id)).join()) setPendingOrder(null);
+  }, [statuses]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!savedNote) return;
+    const t = window.setTimeout(() => setSavedNote(null), 1600);
+    return () => window.clearTimeout(t);
+  }, [savedNote]);
+
+  function toggleArranging() {
+    setArranging((a) => !a);
+    setSavedNote(null);
   }
 
   return (
@@ -82,20 +115,82 @@ export function CategoryGallery({
           title="Budget"
           action={
             <>
-              <SegmentedControl ariaLabel="Budget period" size="xs" options={TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} />
-              <button type="button" onClick={() => setManaging('income')} className="btn-glass hidden rounded-full px-3 py-1.5 text-[12px] sm:inline-flex">
-                Income sources
-              </button>
+              {!arranging && (
+                <SegmentedControl ariaLabel="Budget period" size="xs" options={TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} />
+              )}
+              {statuses.length > 1 && (
+                <button
+                  ref={arrangeButton}
+                  type="button"
+                  onClick={toggleArranging}
+                  aria-pressed={arranging}
+                  className={`press inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium ${
+                    arranging ? 'bg-brand-gradient text-on-cta shadow-card' : 'btn-glass'
+                  }`}
+                >
+                  {arranging ? <Check size={13} aria-hidden="true" /> : <ArrowUpDown size={13} aria-hidden="true" />}
+                  {arranging ? 'Done' : 'Reorder'}
+                </button>
+              )}
+              {!arranging && (
+                <button type="button" onClick={() => setManaging('income')} className="btn-glass hidden rounded-full px-3 py-1.5 text-[12px] sm:inline-flex">
+                  Income sources
+                </button>
+              )}
             </>
           }
         />
+
+        {arranging && (
+          <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-accent/30 bg-brand-soft/40 px-3.5 py-2 text-[12.5px] text-muted" role="status">
+            <GripVertical size={14} className="text-brand" aria-hidden="true" />
+            <span>
+              Drag cards to rearrange — press and hold on touch screens. With a keyboard: Tab to a card, Space to pick it up,
+              arrow keys to move, Space to drop.
+            </span>
+            {savedNote && <span className="font-medium text-under">{savedNote} ✓</span>}
+          </p>
+        )}
 
         {statuses.length === 0 ? (
           <EmptyState icon={<PieChart size={18} />}>No categories yet.</EmptyState>
         ) : (
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-            <SortableList ids={statuses.map((s) => s.category.id)} onReorder={handleReorder} layout="grid">
-              {statuses.map((s, i) => {
+            <SortableList
+              ids={orderedIds}
+              onReorder={handleReorder}
+              layout="grid"
+              activation="card"
+              labelOf={(id) => byId.get(id)?.category.name ?? 'category'}
+              renderOverlay={(id) => {
+                const st = byId.get(id);
+                if (!st) return null;
+                const Icon = iconFor(st.category.icon);
+                return (
+                  <div className="arrange-lift flex h-[188px] flex-col rounded-[20px] border border-rule-strong bg-raised p-3.5">
+                    <span
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10"
+                      style={{ background: `color-mix(in srgb, ${st.category.color} 22%, transparent)`, color: st.category.color }}
+                      aria-hidden="true"
+                    >
+                      <Icon size={15} strokeWidth={2} />
+                    </span>
+                    <div className="mt-2 truncate text-[13px] font-medium text-ink">{st.category.name}</div>
+                    <div className="mt-auto">
+                      <div className="num text-[22px] font-semibold tracking-tight text-ink">
+                        {hideBalances ? HIDDEN_AMOUNT : money(isThis ? st.expenseThisMonth : st.expenseLastMonth)}
+                      </div>
+                      <div className="text-[11px] text-faint">
+                        {(st.category.budgets[currency] ?? 0) > 0
+                          ? <>of {hideBalances ? HIDDEN_AMOUNT : money(st.category.budgets[currency] ?? 0)}</>
+                          : 'no budget'}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }}
+            >
+              {ordered.map((s, i) => {
                 const spent = isThis ? s.expenseThisMonth : s.expenseLastMonth;
                 const usage = isThis ? s.usage : s.usageLastMonth;
                 const budget = s.category.budgets[currency] ?? 0;
@@ -104,11 +199,17 @@ export function CategoryGallery({
                 const color = state === 'over' ? 'var(--color-over)' : s.category.color;
                 const Icon = iconFor(s.category.icon);
                 return (
-                  <SortableRow key={s.category.id} id={s.category.id} className="h-full">
+                  <SortableRow key={s.category.id} id={s.category.id} className="h-full" overlay>
                     {(handle) => (
                       <div
-                        className={`stagger-in group relative flex h-[188px] flex-col overflow-hidden rounded-[20px] border bg-raised/40 p-3.5 transition-[border-color,box-shadow] duration-300 ${
-                          state === 'over'
+                        ref={arranging ? handle.setActivatorNodeRef : undefined}
+                        {...(arranging ? { ...handle.attributes, ...handle.listeners, 'aria-label': `${s.category.name}. Position ${i + 1} of ${ordered.length}.` } : {})}
+                        className={`group relative flex h-[188px] flex-col overflow-hidden rounded-[20px] border bg-raised/40 p-3.5 transition-[border-color,box-shadow] duration-300 ${
+                          arranging ? `arrange-pulse cursor-grab select-none outline-offset-4` : 'stagger-in'
+                        } ${
+                          arranging
+                            ? 'border-dashed border-accent/50 hover:border-accent'
+                            : state === 'over'
                             ? 'border-over/45 shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-over)_25%,transparent),0_10px_30px_-12px_var(--color-over)]'
                             : state === 'close'
                               ? 'border-amber/40'
@@ -156,8 +257,12 @@ export function CategoryGallery({
                           >
                             <Icon size={15} strokeWidth={2} />
                           </span>
+                          {arranging ? (
+                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-soft text-brand" aria-hidden="true">
+                              <GripVertical size={15} />
+                            </span>
+                          ) : (
                           <span className="flex items-center gap-0.5">
-                            <DragHandle {...handle} />
                             <button type="button" onClick={() => setEditing(s.category)} aria-label={`Edit ${s.category.name}`} className="reveal rounded-lg p-1.5 text-faint hover:text-brand">
                               <Pencil size={12} aria-hidden="true" />
                             </button>
@@ -165,13 +270,17 @@ export function CategoryGallery({
                               <Trash2 size={12} aria-hidden="true" />
                             </button>
                           </span>
+                          )}
                         </div>
 
                         <div className="relative mt-2 min-w-0">
                           <div className="truncate text-[13px] font-medium text-ink" title={s.category.name}>
                             {s.category.name}
                           </div>
-                          <div className={`text-[10.5px] ${state === 'over' ? 'text-over' : state === 'close' || (state === 'unbudgeted' && spent > 0) ? 'text-amber' : 'text-faint'}`}>{STATE_LABEL[state]}</div>
+                          <div className={`text-[10.5px] ${state === 'over' ? 'text-over' : state === 'close' || (state === 'unbudgeted' && spent > 0) ? 'text-amber' : 'text-faint'}`}>
+                            {STATE_LABEL[state]}
+                            {s.category.kind && s.category.kind !== 'spending' && <span className="text-faint"> · {CATEGORY_KIND_LABELS[s.category.kind]}</span>}
+                          </div>
                         </div>
 
                         <div className="relative mt-auto">
@@ -182,7 +291,7 @@ export function CategoryGallery({
                             ) : (
                               <span className="text-faint">spent</span>
                             )}
-                            {isThis ? (
+                            {isThis && !arranging ? (
                               hideBalances ? (
                                 <span className="num text-faint">{HIDDEN_AMOUNT}</span>
                               ) : (
@@ -201,7 +310,7 @@ export function CategoryGallery({
                                 />
                               )
                             ) : (
-                              <span className="num truncate text-faint">of {hideBalances ? HIDDEN_AMOUNT : money(budget)}</span>
+                              <span className="num truncate text-faint">{budget > 0 ? <>of {hideBalances ? HIDDEN_AMOUNT : money(budget)}</> : 'no budget'}</span>
                             )}
                           </div>
                           {state === 'over' && !hideBalances && (
@@ -217,7 +326,8 @@ export function CategoryGallery({
             <button
               type="button"
               onClick={() => setManaging('expense')}
-              className="flex h-[188px] flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed border-rule-strong text-[12.5px] text-faint transition-colors hover:border-brand hover:text-brand"
+              disabled={arranging}
+              className="flex h-[188px] flex-col disabled:pointer-events-none disabled:opacity-40 items-center justify-center gap-2 rounded-[20px] border border-dashed border-rule-strong text-[12.5px] text-faint transition-colors hover:border-brand hover:text-brand"
             >
               <Plus size={18} aria-hidden="true" />
               New category

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
-import { availableCurrencies, filterByCurrency, live, REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
+import { availableCurrencies, incomeRows, live, REPORT_RANGES, spendingRows, trendBuckets, type ReportRange } from '../lib/selectors';
+import { buildMovements } from '../lib/accounting';
 import { formatMoney, shortDate, shortMonthLabel, todayISO } from '../lib/money';
 import { SpendingTrend } from '../components/SpendingTrend';
 import { IncomeTrend } from '../components/IncomeTrend';
@@ -29,15 +30,16 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
   }
 
   const data = useLiveQuery(async () => {
-    const [accounts, categories, incomeCategories, expenses, incomes, settings] = await Promise.all([
+    const [accounts, categories, incomeCategories, expenses, incomes, transfers, settings] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.incomeCategories.toArray(),
       db.expenses.toArray(),
       db.incomes.toArray(),
+      db.transfers.toArray(),
       db.settings.get('settings'),
     ]);
-    return { accounts, categories, incomeCategories, expenses, incomes, settings: settings ?? DEFAULT_SETTINGS };
+    return { accounts, categories, incomeCategories, expenses, incomes, transfers, settings: settings ?? DEFAULT_SETTINGS };
   }, []);
 
   if (!data) {
@@ -51,15 +53,18 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
 
   const { settings } = data;
   const { locale } = settings;
-  const liveAccounts = live(data.accounts).sort((a, b) => a.order - b.order);
   const liveCategories = live(data.categories).sort((a, b) => a.order - b.order);
   const liveIncomeCategories = live(data.incomeCategories).sort((a, b) => a.order - b.order);
   const currencies = availableCurrencies(data.accounts, settings.currency);
   const currency = currencies.includes(currencyLens) ? currencyLens : settings.currency;
 
   const today = todayISO();
-  const spend = trendBuckets(filterByCurrency(live(data.expenses), liveAccounts, currency, settings.currency), range, today, () => 'total');
-  const earn = trendBuckets(filterByCurrency(live(data.incomes), liveAccounts, currency, settings.currency), range, today, () => 'total');
+  // Same accounting rules as the dashboard: earned income only, spending net of refunds.
+  const movements = buildMovements(data, settings.currency);
+  const spendRows = spendingRows(movements, currency);
+  const earnRows = incomeRows(movements, currency);
+  const spend = trendBuckets(spendRows, range, today, () => 'total');
+  const earn = trendBuckets(earnRows, range, today, () => 'total');
   const key = spend.granularity === 'day' ? 'date' : 'month';
   const flow = spend.data.map((row, i) => ({
     bucket: String(row[key]),
@@ -78,7 +83,7 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
         <div>
           <div className="eyebrow mb-2">Analytics · {currency}</div>
           <h1 className="font-display text-[34px] font-semibold leading-none tracking-[-0.035em] text-ink sm:text-[42px]">Reports</h1>
-          <p className="mt-2 max-w-[52ch] text-[13.5px] text-faint">Income and spending over time. Scoped to the same currency lens as the dashboard.</p>
+          <p className="mt-2 max-w-[56ch] text-[13.5px] text-faint">Earned income and spending over time, net of refunds. Transfers and card payments are excluded. Scoped to the same currency lens as the dashboard.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl ariaLabel="Report range" size="xs" options={REPORT_RANGES.map((r) => ({ value: r.key, label: r.label }))} value={range} onChange={setAndPersistRange} />
@@ -101,7 +106,7 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
         {[
           { label: `Income · ${rangeLabel}`, value: totalIncome, tone: 'text-under', signed: false },
           { label: `Spending · ${rangeLabel}`, value: totalSpend, tone: 'text-ink', signed: false },
-          { label: `Net · ${rangeLabel}`, value: totalIncome - totalSpend, tone: totalIncome - totalSpend < 0 ? 'text-over' : 'text-ink', signed: true },
+          { label: `Income − spending · ${rangeLabel}`, value: totalIncome - totalSpend, tone: totalIncome - totalSpend < 0 ? 'text-over' : 'text-ink', signed: true },
         ].map((t, i) => (
           <SpatialCard key={t.label} tilt={3} className="p-5">
             <div className="eyebrow">{t.label}</div>
@@ -131,22 +136,18 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
 
       <div className="intro-rise grid gap-x-5 lg:grid-cols-2" style={{ ['--i' as string]: 3 }}>
         <SpendingTrend
-          expenses={data.expenses}
+          rows={spendRows}
           categories={liveCategories}
-          accounts={liveAccounts}
           currency={currency}
-          homeCurrency={settings.currency}
           range={range}
           settings={settings}
           hideBalances={hideBalances}
         />
         <IncomeTrend
-          incomes={data.incomes}
-          accounts={liveAccounts}
+          rows={earnRows}
           categories={liveCategories}
           incomeCategories={liveIncomeCategories}
           currency={currency}
-          homeCurrency={settings.currency}
           range={range}
           settings={settings}
           onChanged={onChanged}
