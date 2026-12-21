@@ -1,36 +1,47 @@
 import { useState } from 'react';
+import { CalendarClock, Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Account, Category, IncomeCategory, RecurringEntry, Settings } from '../types';
 import type { UpcomingBill } from '../lib/selectors';
-import { formatMoney, HIDDEN_AMOUNT, shortDate } from '../lib/money';
+import { formatMoney, HIDDEN_AMOUNT, monthProgress, shortDate, todayISO } from '../lib/money';
 import { logRecurringEntry, reorder, softDelete } from '../lib/store';
-import { IconBadge, iconFor } from '../lib/icons';
-import { EmptyRow } from './Panel';
+import { iconFor } from '../lib/icons';
+import { presenceClass, usePresence } from '../hooks/usePresence';
+import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
+import { SegmentedControl } from './ui/SegmentedControl';
 import { DragHandle, SortableList, SortableRow } from './dnd';
-import { EditIcon } from './icons';
 import { RecurringEntryModal } from './RecurringEntryModal';
-
-const STATUS_CLASS: Record<UpcomingBill['status'], string> = {
-  overdue: 'text-over',
-  'due today': 'text-amber',
-  upcoming: 'text-faint',
-};
 
 type SortMode = 'due' | 'custom';
 const SORT_MODE_KEY = 'ft.billsSortMode';
 
+const STATUS: Record<UpcomingBill['status'], { dot: string; text: string }> = {
+  overdue: { dot: 'bg-over text-over animate-[pulse-ring_1.6s_ease-out_infinite]', text: 'text-over' },
+  'due today': { dot: 'bg-amber text-amber animate-[pulse-ring_1.6s_ease-out_infinite]', text: 'text-amber' },
+  upcoming: { dot: 'bg-brand-2 text-brand-2', text: 'text-faint' },
+};
+
+function daysBetween(from: string, to: string): number {
+  const [y1, m1, d1] = from.split('-').map(Number);
+  const [y2, m2, d2] = to.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000);
+}
+
+function relative(bill: UpcomingBill, today: string, locale: string): string {
+  const d = daysBetween(today, bill.dueDate);
+  if (d === 0) return 'Due today';
+  if (d < 0) return `${-d} ${d === -1 ? 'day' : 'days'} overdue`;
+  if (d === 1) return `Tomorrow · ${shortDate(bill.dueDate, locale)}`;
+  return `In ${d} days · ${shortDate(bill.dueDate, locale)}`;
+}
+
 /**
  * Recurring entries' projected "what's due" view — never posts anything on
- * its own. Each row is a template's computed due date for the current
- * period; "Log it" is the one and only path from here to a real
- * transaction, and it's an explicit click every time. See RecurringEntry's
- * doc comment in types.ts.
- *
- * Sorted by due date by default; "Custom order" is an explicit opt-in mode
- * that unlocks drag-to-reorder and persists it (see reorder('recurringEntries', …)
- * in store.ts) — the two modes stay distinct rather than silently switching
- * to a custom order the moment someone drags a row, which would be
- * surprising the next time a bill becomes overdue and doesn't jump to the
- * top of the list.
+ * its own; "Log it" is the one and only path from here to a real
+ * transaction, and it's an explicit click every time (see RecurringEntry in
+ * types.ts). By due date it's a timeline: a strip of the month with today
+ * and each bill marked, then the bills in order with how far off each one
+ * is. "Custom order" is the explicit opt-in to drag your own order (and it
+ * persists), so an overdue bill never silently stops rising to the top.
  */
 export function UpcomingBills({
   bills,
@@ -39,7 +50,6 @@ export function UpcomingBills({
   incomeCategories,
   settings,
   onChanged,
-  compact,
   hideBalances,
 }: {
   bills: UpcomingBill[];
@@ -48,16 +58,16 @@ export function UpcomingBills({
   incomeCategories: IncomeCategory[];
   settings: Settings;
   onChanged: () => void;
-  /** Dashboard card: a shorter internal scroll height. Omit for a taller, full-page view. */
   compact?: boolean;
   hideBalances?: boolean;
 }) {
   const { locale } = settings;
+  const today = todayISO();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<RecurringEntry | null>(null);
-  const [sortMode, setSortMode] = useState<SortMode>(
-    () => (localStorage.getItem(SORT_MODE_KEY) as SortMode | null) ?? 'due',
-  );
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [logged, setLogged] = useState<Set<string>>(new Set());
+  const [sortMode, setSortMode] = useState<SortMode>(() => (localStorage.getItem(SORT_MODE_KEY) as SortMode | null) ?? 'due');
 
   function setMode(mode: SortMode) {
     setSortMode(mode);
@@ -65,15 +75,23 @@ export function UpcomingBills({
   }
 
   async function logIt(bill: UpcomingBill) {
+    const id = bill.entry.id;
+    setLogged((s) => new Set(s).add(id));
     await logRecurringEntry(bill.entry, bill.dueDate);
     onChanged();
+    // The "Logged" state only needs to outlive the row's exit animation —
+    // the same entry comes back next period and must be loggable again.
+    window.setTimeout(() => {
+      setLogged((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
+    }, 1200);
   }
 
   async function remove(name: string, id: string) {
-    if (
-      !window.confirm(`Delete "${name}"? Any transactions already logged from it stay in your ledger as-is.`)
-    )
-      return;
+    if (!window.confirm(`Delete "${name}"? Any transactions already logged from it stay in your ledger as-is.`)) return;
     await softDelete('recurringEntries', id);
     onChanged();
   }
@@ -83,101 +101,150 @@ export function UpcomingBills({
     onChanged();
   }
 
-  const shown =
-    sortMode === 'custom' ? [...bills].sort((a, b) => a.entry.order - b.entry.order) : bills;
+  const shown = sortMode === 'custom' ? [...bills].sort((a, b) => a.entry.order - b.entry.order) : bills;
+  const presence = usePresence(shown, (b) => b.entry.id, sortMode);
+  const money = (bill: UpcomingBill) =>
+    hideBalances
+      ? HIDDEN_AMOUNT
+      : formatMoney(bill.entry.amount, { currency: accounts.find((a) => a.id === bill.entry.accountId)?.currency ?? settings.currency, locale });
+  const { elapsed, total } = monthProgress(today.slice(0, 7));
 
   const Row = (bill: UpcomingBill, handle: Parameters<typeof DragHandle>[0] | null) => {
     const { entry } = bill;
-    const money = (c: number) =>
-      formatMoney(c, { currency: accounts.find((a) => a.id === entry.accountId)?.currency ?? settings.currency, locale });
+    const Icon = iconFor(entry.icon);
+    const done = logged.has(entry.id);
     return (
-      <div className="group flex items-center gap-3 px-3.5 py-2.5">
+      <div
+        onMouseEnter={() => setHovered(entry.id)}
+        onMouseLeave={() => setHovered(null)}
+        className={`group flex items-center gap-3 rounded-2xl border px-3 py-2.5 transition-colors duration-200 ${
+          hovered === entry.id ? 'border-[var(--glass-edge-hi)] bg-raised/60' : 'border-rule bg-raised/30'
+        }`}
+      >
         {handle && <DragHandle {...handle} />}
-        <IconBadge icon={iconFor(entry.icon)} color={entry.color} size={24} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px]">{entry.name}</div>
-          <div className={`truncate text-[11.5px] ${STATUS_CLASS[bill.status]}`}>
-            {bill.status === 'upcoming' ? `Due ${shortDate(bill.dueDate, locale)}` : bill.status}
-          </div>
-        </div>
-        <span className={`num shrink-0 text-[13.5px] ${entry.type === 'income' ? 'text-under' : ''}`}>
-          {hideBalances ? HIDDEN_AMOUNT : money(entry.amount)}
+        <span
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+          style={{ background: `color-mix(in srgb, ${entry.color} 20%, transparent)`, color: entry.color }}
+          aria-hidden="true"
+        >
+          <Icon size={16} strokeWidth={2} />
         </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-medium text-ink">{entry.name}</span>
+          <span className={`block truncate text-[11.5px] ${STATUS[bill.status].text}`}>{relative(bill, today, locale)}</span>
+        </span>
+        <span className={`num shrink-0 text-[13.5px] font-semibold ${entry.type === 'income' ? 'text-under' : 'text-ink'}`}>{money(bill)}</span>
         <button
           type="button"
           onClick={() => void logIt(bill)}
-          className="press shrink-0 rounded-md border border-rule px-2 py-1 text-[12px] text-muted hover:border-brand hover:text-brand"
+          disabled={done}
+          className={`press flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors ${
+            done ? 'bg-under text-paper' : 'btn-glass'
+          }`}
         >
-          Log it
+          {done ? (
+            <>
+              <Check size={13} strokeWidth={3} aria-hidden="true" /> Logged
+            </>
+          ) : (
+            'Log it'
+          )}
         </button>
-        <button
-          type="button"
-          onClick={() => setEditing(entry)}
-          aria-label={`Edit ${entry.name}`}
-          className="reveal shrink-0 p-2 -m-2 text-faint hover:text-brand"
-        >
-          <EditIcon />
-        </button>
-        <button
-          type="button"
-          onClick={() => void remove(entry.name, entry.id)}
-          aria-label={`Delete ${entry.name}`}
-          className="reveal shrink-0 p-2 -m-2 text-[14px] text-faint hover:text-over"
-        >
-          ×
-        </button>
+        <span className="flex flex-col">
+          <button type="button" onClick={() => setEditing(entry)} aria-label={`Edit ${entry.name}`} className="reveal rounded-lg p-1 text-faint hover:text-brand">
+            <Pencil size={12} aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => void remove(entry.name, entry.id)} aria-label={`Delete ${entry.name}`} className="reveal rounded-lg p-1 text-faint hover:text-over">
+            <Trash2 size={12} aria-hidden="true" />
+          </button>
+        </span>
       </div>
     );
   };
 
   return (
     <>
-      <section className="mb-5">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <h2 className="text-[15px] font-medium">Upcoming bills</h2>
-          <div className="flex items-center gap-2">
-            <div className="flex overflow-hidden rounded-lg border border-rule">
-              {(['due', 'custom'] as const).map((mode, i) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setMode(mode)}
-                  aria-current={sortMode === mode ? 'true' : undefined}
-                  title={mode === 'due' ? 'Sort by due date' : 'Drag rows below to set your own order'}
-                  className={`px-2 py-1 text-[11.5px] font-medium transition-colors ${i > 0 ? 'border-l border-rule' : ''} ${
-                    sortMode === mode ? 'bg-brand text-paper' : 'bg-raised text-faint hover:text-muted'
-                  }`}
-                >
-                  {mode === 'due' ? 'Due date' : 'Custom order'}
-                </button>
-              ))}
-            </div>
-            <button type="button" onClick={() => setCreating(true)} className="py-1 -my-1 text-[12.5px] text-muted hover:text-brand">
-              New recurring entry
+      <SpatialCard aria-labelledby="bills-title" className="flex h-full flex-col p-5 sm:p-6">
+        <CardHeader
+          id="bills-title"
+          eyebrow="Recurring"
+          title="Upcoming bills"
+          action={
+            <button type="button" onClick={() => setCreating(true)} className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]">
+              <Plus size={13} aria-hidden="true" /> New recurring entry
             </button>
-          </div>
+          }
+        />
+        <div className="mt-4">
+          <SegmentedControl
+            ariaLabel="Sort bills"
+            size="xs"
+            value={sortMode}
+            onChange={setMode}
+            options={[
+              { value: 'due', label: 'Due date', title: 'Sort by due date' },
+              { value: 'custom', label: 'Custom order', title: 'Drag rows below to set your own order' },
+            ]}
+          />
         </div>
 
-        <div className="rounded-xl border border-rule bg-raised shadow-card card-hover">
-          {bills.length === 0 ? (
-            <EmptyRow>Nothing due right now. Set up a recurring bill or income above.</EmptyRow>
-          ) : (
-            <div className={`${compact ? 'max-h-[220px]' : 'max-h-[480px]'} divide-y divide-rule overflow-y-auto`}>
-              {sortMode === 'custom' ? (
-                <SortableList ids={shown.map((b) => b.entry.id)} onReorder={handleReorder}>
-                  {shown.map((bill) => (
-                    <SortableRow key={bill.entry.id} id={bill.entry.id}>
-                      {(handle) => Row(bill, handle)}
-                    </SortableRow>
-                  ))}
-                </SortableList>
-              ) : (
-                shown.map((bill) => <div key={bill.entry.id}>{Row(bill, null)}</div>)
-              )}
-            </div>
-          )}
+        {/* The month at a glance: today, and every bill still due, by day. */}
+        <div className="relative mt-5 h-10" aria-hidden="true">
+          <div className="absolute inset-x-0 top-[18px] h-[3px] rounded-full bg-rule" />
+          <div
+            className="absolute left-0 top-[18px] h-[3px] rounded-full bg-gradient-to-r from-brand/30 to-brand/70 transition-[width] duration-1000 ease-[var(--ease-out-expo)]"
+            style={{ width: `${(elapsed / total) * 100}%` }}
+          />
+          <div className="absolute top-[8px] h-[23px] w-px bg-brand-2 shadow-[0_0_10px_2px_var(--color-glow-2)]" style={{ left: `${(elapsed / total) * 100}%` }}>
+            <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 -translate-y-full whitespace-nowrap text-[9.5px] font-medium uppercase tracking-[0.12em] text-brand-2">
+              Today
+            </span>
+          </div>
+          {bills.map((b) => {
+            const day = Number(b.dueDate.slice(8, 10));
+            return (
+              <span
+                key={b.entry.id}
+                onMouseEnter={() => setHovered(b.entry.id)}
+                onMouseLeave={() => setHovered(null)}
+                title={`${b.entry.name} — ${shortDate(b.dueDate, locale)}`}
+                className={`absolute top-[14px] h-[11px] w-[11px] -translate-x-1/2 rounded-full ring-2 ring-[var(--color-raised)] transition-transform duration-200 ${STATUS[b.status].dot} ${
+                  hovered === b.entry.id ? 'scale-150' : ''
+                }`}
+                style={{ left: `${((day - 0.5) / total) * 100}%` }}
+              />
+            );
+          })}
+          <span className="absolute bottom-0 left-0 text-[9.5px] text-faint">1</span>
+          <span className="absolute bottom-0 right-0 text-[9.5px] text-faint">{total}</span>
         </div>
-      </section>
+
+        {bills.length === 0 && presence.length === 0 ? (
+          <EmptyState icon={<CalendarClock size={18} />}>Nothing due right now. Set up a recurring bill or income above.</EmptyState>
+        ) : sortMode === 'custom' ? (
+          <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto">
+            <SortableList ids={shown.map((b) => b.entry.id)} onReorder={handleReorder}>
+              {shown.map((bill) => (
+                <SortableRow key={bill.entry.id} id={bill.entry.id}>
+                  {(handle) => <div className="pb-2">{Row(bill, handle)}</div>}
+                </SortableRow>
+              ))}
+            </SortableList>
+          </div>
+        ) : (
+          <ol className="relative ml-2 mt-3 max-h-[380px] overflow-y-auto border-l border-rule pl-5 pr-1" aria-label="Bills by due date">
+            {presence.map(({ item: bill, key, state, index }) => (
+              <li key={key} className={`relative pb-2.5 ${presenceClass(state)}`} style={{ ['--i' as string]: state === 'initial' ? index : 0 }}>
+                <span
+                  aria-hidden="true"
+                  className={`absolute -left-[26px] top-[22px] h-2.5 w-2.5 rounded-full ring-4 ring-[var(--color-raised)] ${STATUS[bill.status].dot}`}
+                />
+                {Row(bill, null)}
+              </li>
+            ))}
+          </ol>
+        )}
+      </SpatialCard>
 
       {creating && (
         <RecurringEntryModal
@@ -190,7 +257,6 @@ export function UpcomingBills({
           onClose={() => setCreating(false)}
         />
       )}
-
       {editing && (
         <RecurringEntryModal
           editing={editing}

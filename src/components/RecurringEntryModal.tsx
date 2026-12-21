@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Account, Category, IncomeCategory, RecurringEntry } from '../types';
 import { PALETTE, suggestedColor } from '../lib/colors';
 import { Sheet } from './Sheet';
+import { SegmentedControl } from './ui/SegmentedControl';
 import { currencySymbol } from '../lib/currency';
 import { parseAmount } from '../lib/money';
 import { guessCategoryIcon, guessIncomeIcon } from '../lib/iconGuess';
@@ -88,24 +89,19 @@ export function RecurringEntryModal({
         </div>
 
         <div className="space-y-4">
-          <div className="flex overflow-hidden rounded-lg border border-rule">
-            {(['expense', 'income'] as const).map((t, i) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setType(t);
-                  setCategoryId('');
-                }}
-                aria-pressed={type === t}
-                className={`flex-1 py-1.5 text-[13px] font-medium ${i > 0 ? 'border-l border-rule' : ''} ${
-                  type === t ? 'bg-brand text-paper' : 'bg-raised text-faint hover:text-muted'
-                }`}
-              >
-                {t === 'expense' ? 'Bill / expense' : 'Income'}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel="Entry type"
+            fullWidth
+            value={type}
+            onChange={(t) => {
+              setType(t);
+              setCategoryId('');
+            }}
+            options={[
+              { value: 'expense', label: 'Bill / expense' },
+              { value: 'income', label: 'Income' },
+            ]}
+          />
 
           <input
             value={name}
@@ -216,7 +212,7 @@ export function RecurringEntryModal({
           type="button"
           onClick={() => void save()}
           disabled={!name.trim() || saving}
-          className="press mt-5 w-full rounded-lg bg-brand-gradient py-3 text-[15px] font-medium text-white shadow-card hover:shadow-card-hover disabled:opacity-50"
+          className="press mt-5 w-full rounded-full bg-brand-gradient py-3 text-[15px] font-medium text-on-cta shadow-card hover:shadow-card-hover disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>

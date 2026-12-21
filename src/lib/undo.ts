@@ -39,7 +39,7 @@ export interface UndoState {
   label: string;
 }
 
-const DURATION_MS = 8000;
+export const DURATION_MS = 8000;
 
 let state: UndoState | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;

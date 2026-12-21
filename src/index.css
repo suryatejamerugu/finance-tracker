@@ -1,168 +1,233 @@
 @import 'tailwindcss';
 
+/*
+ * Spatial Fintech design system.
+ *
+ * Three themes share one set of token NAMES (paper, raised, ink, rule,
+ * brand, under, over…) that the whole component tree already uses, so a
+ * theme is purely a different set of values. `accent`/`glow-*` are the
+ * raw brand hues used for fills, light and 3D; `brand` is the accessible
+ * text-weight variant of the same hue for links and labels.
+ */
+
+@property --lift {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
 @theme {
-  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Geist', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Space Grotesk', 'Geist', ui-sans-serif, system-ui, sans-serif;
 
-  /* Light theme — warm paper background, a readable retro-violet/teal/amber
-     accent set. Every pairing below has been checked against WCAG 2.1 AA
-     (4.5:1 for text, ~3.5:1+ for the rule/frame border as a UI boundary). */
-  --color-paper: #f5f0e6;
-  --color-raised: #fffcf5;
-  --color-ink: #202434;
-  --color-muted: #4a4d5e;
-  --color-faint: #5a5d6e;
-  --color-rule: #7a6f52;
-  --color-brand: #6d4fd6;
-  --color-brand-2: #0b7a70;
-  --color-brand-soft: #ede6fb;
-  --color-under: #0f7a37;
-  --color-under-soft: #e6f6ec;
-  --color-over: #c2273f;
-  --color-over-soft: #fbeaee;
-  --color-amber: #9a5b06;
-  --color-amber-soft: #fdebc8;
+  /* Midnight Aurora — the default. */
+  --color-paper: #070910;
+  --color-raised: #151827;
+  --color-raised-2: #1c2034;
+  --color-ink: #f8fafc;
+  --color-muted: #b6bed0;
+  --color-faint: #8b94aa;
+  --color-rule: rgb(148 163 200 / 0.14);
+  --color-rule-strong: rgb(165 176 214 / 0.34);
+  --color-brand: #a78bfa;
+  --color-accent: #8b5cf6;
+  --color-brand-2: #22d3ee;
+  --color-brand-soft: rgb(139 92 246 / 0.16);
+  --color-under: #34d399;
+  --color-under-soft: rgb(52 211 153 / 0.13);
+  --color-over: #fb7185;
+  --color-over-soft: rgb(251 113 133 / 0.13);
+  --color-amber: #fbbf24;
+  --color-amber-soft: rgb(251 191 36 / 0.13);
+  --color-gold: #e6d3a3;
+  --color-on-cta: #ffffff;
+  --color-glow-1: #8b5cf6;
+  --color-glow-2: #22d3ee;
+  --color-glow-3: #4f46e5;
+  --color-glow-4: #c026d3;
 
-  /* Generous, continuous-feeling corners — Apple's rounder-as-you-scale-up
-     shape language, not the console-panel squareness this app used to have.
-     rounded-full is left at the Tailwind default so genuine circles
-     (icon-only buttons, color swatches) are unaffected. */
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 18px;
   --radius-2xl: 22px;
   --radius-3xl: 28px;
 
-  /* Soft, blur-based elevation — no hard offset, no visible light-source
-     direction. Depth comes from blur spread and layering, the way glass
-     surfaces stack on iOS/macOS rather than a cartoon drop shadow. */
-  --shadow-card: 0 1px 2px rgba(20, 20, 35, 0.04), 0 8px 24px -10px rgba(20, 20, 35, 0.1),
-    0 24px 48px -24px rgba(20, 20, 35, 0.14);
-  --shadow-card-hover: 0 2px 6px rgba(20, 20, 35, 0.06), 0 14px 32px -12px rgba(20, 20, 35, 0.14),
-    0 32px 64px -24px rgba(20, 20, 35, 0.18);
-  --shadow-pop: 0 24px 70px -16px rgba(20, 20, 35, 0.28), 0 4px 16px -4px rgba(20, 20, 35, 0.12);
-  --shadow-raised: 0 1px 2px rgba(20, 20, 35, 0.08), 0 4px 10px -4px rgba(20, 20, 35, 0.16);
-  --shadow-raised-hover: 0 2px 4px rgba(20, 20, 35, 0.1), 0 8px 18px -6px rgba(20, 20, 35, 0.2);
-  --shadow-pressed: 0 1px 1px rgba(20, 20, 35, 0.08);
+  --shadow-card: 0 1px 1px rgb(0 0 0 / 0.25), 0 10px 30px -12px rgb(0 0 0 / 0.55), 0 30px 60px -30px rgb(0 0 0 / 0.6);
+  --shadow-card-hover: 0 2px 4px rgb(0 0 0 / 0.3), 0 18px 40px -14px rgb(0 0 0 / 0.6), 0 40px 80px -30px rgb(0 0 0 / 0.65);
+  --shadow-pop: 0 30px 80px -20px rgb(0 0 0 / 0.7), 0 8px 24px -8px rgb(0 0 0 / 0.45);
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 16px -6px rgb(0 0 0 / 0.45);
+  --shadow-raised-hover: 0 2px 4px rgb(0 0 0 / 0.38), 0 10px 24px -8px rgb(0 0 0 / 0.55);
+  --shadow-pressed: 0 1px 1px rgb(0 0 0 / 0.35);
 
-  --duration-fast: 100ms;
-  --duration-base: 160ms;
-  --duration-slow: 280ms;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
 }
 
 @layer base {
   :root {
-    color-scheme: light dark;
+    color-scheme: dark;
+    --cta-a: #7c3aed;
+    --cta-b: #4f46e5;
+    --grad-text-a: #a78bfa;
+    --grad-text-b: #22d3ee;
+    --glass-fill: rgb(21 24 39 / 0.58);
+    --glass-tint: rgb(255 255 255 / 0.045);
+    --glass-chrome: rgb(17 20 34 / 0.62);
+    --glass-sheet: rgb(18 21 36 / 0.86);
+    --glass-edge: rgb(255 255 255 / 0.075);
+    --glass-edge-hi: rgb(255 255 255 / 0.16);
+    --glass-sheen: inset 0 1px 0 rgb(255 255 255 / 0.06);
+    --spot-color: rgb(139 92 246 / 0.16);
+    --rim-color: rgb(196 181 253 / 0.55);
+    --aurora-opacity: 1;
+    --grain-opacity: 0.05;
   }
 
-  /* System preference, only when the user hasn't chosen explicitly. */
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme='light']) {
-      --color-paper: #10121b;
-      --color-raised: #1b1f2e;
-      --color-ink: #f4f1e8;
-      --color-muted: #a9adc4;
-      --color-faint: #8085a0;
-      --color-rule: #6a7299;
-      --color-brand: #a78bfa;
-      --color-brand-2: #2dd4bf;
-      --color-brand-soft: #241f3d;
-      --color-under: #34d399;
-      --color-under-soft: #12261f;
-      --color-over: #fb7185;
-      --color-over-soft: #341721;
-      --color-amber: #fbbf24;
-      --color-amber-soft: #3d2e0f;
+  :root[data-theme='pearl'] {
+    color-scheme: light;
+    --color-paper: #f1f5f9;
+    --color-raised: #ffffff;
+    --color-raised-2: #f8fafc;
+    --color-ink: #0f172a;
+    --color-muted: #334155;
+    --color-faint: #5b6b82;
+    --color-rule: rgb(15 23 42 / 0.08);
+    --color-rule-strong: rgb(15 23 42 / 0.24);
+    --color-brand: #4f46e5;
+    --color-accent: #6366f1;
+    --color-brand-2: #0f9488;
+    --color-brand-soft: #ede9fe;
+    --color-under: #047857;
+    --color-under-soft: rgb(16 185 129 / 0.12);
+    --color-over: #e11d48;
+    --color-over-soft: rgb(225 29 72 / 0.08);
+    --color-amber: #b45309;
+    --color-amber-soft: rgb(245 158 11 / 0.14);
+    --color-gold: #a16207;
+    --color-on-cta: #ffffff;
+    --color-glow-1: #a5b4fc;
+    --color-glow-2: #5eead4;
+    --color-glow-3: #ddd6fe;
+    --color-glow-4: #fbcfe8;
 
-      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -10px rgba(0, 0, 0, 0.42),
-        0 24px 48px -24px rgba(0, 0, 0, 0.55);
-      --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.35), 0 14px 32px -12px rgba(0, 0, 0, 0.5),
-        0 32px 64px -24px rgba(0, 0, 0, 0.65);
-      --shadow-pop: 0 24px 70px -16px rgba(0, 0, 0, 0.6), 0 4px 16px -4px rgba(0, 0, 0, 0.35);
-      --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.45);
-      --shadow-raised-hover: 0 2px 4px rgba(0, 0, 0, 0.38), 0 8px 18px -6px rgba(0, 0, 0, 0.5);
-      --shadow-pressed: 0 1px 1px rgba(0, 0, 0, 0.35);
-    }
+    --cta-a: #6366f1;
+    --cta-b: #4338ca;
+    --grad-text-a: #4f46e5;
+    --grad-text-b: #0d9488;
+    --glass-fill: rgb(255 255 255 / 0.62);
+    --glass-tint: rgb(255 255 255 / 0.7);
+    --glass-chrome: rgb(255 255 255 / 0.62);
+    --glass-sheet: rgb(255 255 255 / 0.88);
+    --glass-edge: rgb(255 255 255 / 0.85);
+    --glass-edge-hi: rgb(255 255 255 / 1);
+    --glass-sheen: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 0 0 1px rgb(15 23 42 / 0.04);
+    --spot-color: rgb(99 102 241 / 0.1);
+    --rim-color: rgb(99 102 241 / 0.45);
+    --aurora-opacity: 0.75;
+    --grain-opacity: 0.035;
+
+    --shadow-card: 0 1px 2px rgb(15 23 42 / 0.05), 0 12px 32px -14px rgb(51 65 85 / 0.22), 0 30px 60px -32px rgb(79 70 229 / 0.18);
+    --shadow-card-hover: 0 2px 6px rgb(15 23 42 / 0.06), 0 20px 44px -16px rgb(51 65 85 / 0.26), 0 40px 80px -32px rgb(79 70 229 / 0.24);
+    --shadow-pop: 0 30px 80px -24px rgb(30 41 59 / 0.35), 0 8px 24px -10px rgb(30 41 59 / 0.18);
+    --shadow-raised: 0 1px 2px rgb(15 23 42 / 0.08), 0 6px 14px -6px rgb(15 23 42 / 0.16);
+    --shadow-raised-hover: 0 2px 4px rgb(15 23 42 / 0.1), 0 10px 22px -8px rgb(15 23 42 / 0.2);
+    --shadow-pressed: 0 1px 1px rgb(15 23 42 / 0.08);
   }
 
-  /* Explicit user choice always wins over system preference. */
-  :root[data-theme='dark'] {
-    --color-paper: #10121b;
-    --color-raised: #1b1f2e;
-    --color-ink: #f4f1e8;
-    --color-muted: #a9adc4;
-    --color-faint: #8085a0;
-    --color-rule: #6a7299;
-    --color-brand: #a78bfa;
-    --color-brand-2: #2dd4bf;
-    --color-brand-soft: #241f3d;
-    --color-under: #34d399;
-    --color-under-soft: #12261f;
-    --color-over: #fb7185;
-    --color-over-soft: #341721;
-    --color-amber: #fbbf24;
-    --color-amber-soft: #3d2e0f;
+  :root[data-theme='emerald'] {
+    --color-paper: #071510;
+    --color-raised: #12251e;
+    --color-raised-2: #183128;
+    --color-ink: #f4f1e6;
+    --color-muted: #c4d6cc;
+    --color-faint: #93b3a5;
+    --color-rule: rgb(167 214 190 / 0.13);
+    --color-rule-strong: rgb(190 222 205 / 0.32);
+    --color-brand: #e2cb8c;
+    --color-accent: #10b981;
+    --color-brand-2: #6ee7b7;
+    --color-brand-soft: rgb(213 189 122 / 0.14);
+    --color-under: #6ee7b7;
+    --color-under-soft: rgb(110 231 183 / 0.12);
+    --color-over: #fb8a8a;
+    --color-over-soft: rgb(251 138 138 / 0.12);
+    --color-amber: #f5c76b;
+    --color-amber-soft: rgb(245 199 107 / 0.13);
+    --color-gold: #d5bd7a;
+    --color-on-cta: #0b1f17;
+    --color-glow-1: #10b981;
+    --color-glow-2: #d5bd7a;
+    --color-glow-3: #047857;
+    --color-glow-4: #6ee7b7;
 
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -10px rgba(0, 0, 0, 0.42),
-      0 24px 48px -24px rgba(0, 0, 0, 0.55);
-    --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.35), 0 14px 32px -12px rgba(0, 0, 0, 0.5),
-      0 32px 64px -24px rgba(0, 0, 0, 0.65);
-    --shadow-pop: 0 24px 70px -16px rgba(0, 0, 0, 0.6), 0 4px 16px -4px rgba(0, 0, 0, 0.35);
-    --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.45);
-    --shadow-raised-hover: 0 2px 4px rgba(0, 0, 0, 0.38), 0 8px 18px -6px rgba(0, 0, 0, 0.5);
-    --shadow-pressed: 0 1px 1px rgba(0, 0, 0, 0.35);
-  }
-
-  :root[data-theme='light'] {
-    --color-paper: #f5f0e6;
-    --color-raised: #fffcf5;
-    --color-ink: #202434;
-    --color-muted: #4a4d5e;
-    --color-faint: #5a5d6e;
-    --color-rule: #7a6f52;
-    --color-brand: #6d4fd6;
-    --color-brand-2: #0b7a70;
-    --color-brand-soft: #ede6fb;
-    --color-under: #0f7a37;
-    --color-under-soft: #e6f6ec;
-    --color-over: #c2273f;
-    --color-over-soft: #fbeaee;
-    --color-amber: #9a5b06;
-    --color-amber-soft: #fdebc8;
-
-    --shadow-card: 0 1px 2px rgba(20, 20, 35, 0.04), 0 8px 24px -10px rgba(20, 20, 35, 0.1),
-      0 24px 48px -24px rgba(20, 20, 35, 0.14);
-    --shadow-card-hover: 0 2px 6px rgba(20, 20, 35, 0.06), 0 14px 32px -12px rgba(20, 20, 35, 0.14),
-      0 32px 64px -24px rgba(20, 20, 35, 0.18);
-    --shadow-pop: 0 24px 70px -16px rgba(20, 20, 35, 0.28), 0 4px 16px -4px rgba(20, 20, 35, 0.12);
-    --shadow-raised: 0 1px 2px rgba(20, 20, 35, 0.08), 0 4px 10px -4px rgba(20, 20, 35, 0.16);
-    --shadow-raised-hover: 0 2px 4px rgba(20, 20, 35, 0.1), 0 8px 18px -6px rgba(20, 20, 35, 0.2);
-    --shadow-pressed: 0 1px 1px rgba(20, 20, 35, 0.08);
+    --cta-a: #ead79f;
+    --cta-b: #c6a55a;
+    --grad-text-a: #e9d59c;
+    --grad-text-b: #6ee7b7;
+    --glass-fill: rgb(18 37 30 / 0.6);
+    --glass-tint: rgb(213 189 122 / 0.04);
+    --glass-chrome: rgb(12 30 23 / 0.64);
+    --glass-sheet: rgb(14 32 25 / 0.88);
+    --glass-edge: rgb(213 189 122 / 0.12);
+    --glass-edge-hi: rgb(226 203 140 / 0.3);
+    --glass-sheen: inset 0 1px 0 rgb(240 225 180 / 0.07);
+    --spot-color: rgb(16 185 129 / 0.14);
+    --rim-color: rgb(226 203 140 / 0.6);
+    --aurora-opacity: 0.8;
   }
 
   html {
     -webkit-text-size-adjust: 100%;
+    background: var(--color-paper);
   }
 
   body {
     margin: 0;
-    background: var(--color-paper);
+    /* Transparent on purpose: with <html> painting the page color, a body
+       background would draw above the z-index:-1 aurora and hide it. */
+    background: transparent;
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    font-feature-settings: 'ss01', 'cv11';
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overscroll-behavior-y: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
   }
 
   /* Money and counts must never jitter as digits change. */
   .num {
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    font-feature-settings: 'tnum';
+    letter-spacing: -0.015em;
   }
 
   :focus-visible {
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
-    border-radius: 2px;
+    border-radius: 6px;
   }
 
   input,
@@ -181,13 +246,22 @@
   }
 
   /*
-   * Native <select> popups draw with the OS's own chrome, ignoring an
-   * inherited/transparent background — so without this, every dropdown
-   * (Category, Account, Currency, ...) opened a plain white OS popup over
-   * the dark theme, unreadable against light text. Setting a real
-   * background/color directly on select/option (not just color-scheme)
-   * makes the popup itself follow the theme in Chromium and Firefox alike.
+   * Form fields: the shared token border is deliberately faint for glass
+   * surfaces, so fields that draw a border get the stronger edge — a form
+   * control's boundary needs to be findable. Fields styled to look like
+   * inline text (border-transparent) are left alone.
    */
+  input[class*='border']:not(:focus):not(.border-transparent):not([type='checkbox']):not([type='radio']),
+  select[class*='border']:not(:focus),
+  textarea[class*='border']:not(:focus) {
+    border-color: var(--color-rule-strong);
+  }
+  input:focus,
+  select:focus,
+  textarea:focus {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
+
   select {
     background-color: var(--color-raised);
     color: var(--color-ink);
@@ -196,19 +270,11 @@
     background-color: var(--color-raised);
     color: var(--color-ink);
   }
-  select option:checked,
-  select option:hover,
-  select option:focus {
-    background-color: var(--color-brand-soft);
-    color: var(--color-ink);
-  }
 
-  /* Themed scrollbars everywhere, instead of the raw OS default clashing with the palette. */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-faint) transparent;
+    scrollbar-color: color-mix(in srgb, var(--color-faint) 55%, transparent) transparent;
   }
-
   *::-webkit-scrollbar {
     width: 10px;
     height: 10px;
@@ -217,14 +283,10 @@
     background: transparent;
   }
   *::-webkit-scrollbar-thumb {
-    background-color: var(--color-faint);
+    background-color: color-mix(in srgb, var(--color-faint) 45%, transparent);
     background-clip: padding-box;
-    border: 2px solid transparent;
+    border: 3px solid transparent;
     border-radius: 999px;
-  }
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: var(--color-muted);
-    background-clip: padding-box;
   }
   *::-webkit-scrollbar-corner {
     background: transparent;
@@ -239,79 +301,147 @@
     padding-top: max(0.75rem, env(safe-area-inset-top));
   }
 
-  .bg-brand-gradient {
-    background: linear-gradient(135deg, var(--color-brand), var(--color-brand-2));
+  .font-display {
+    font-family: var(--font-display);
   }
+
+  /* Call-to-action fill — always paired with text-on-cta, which each theme guarantees contrast for. */
+  .bg-brand-gradient {
+    background: linear-gradient(135deg, var(--cta-a), var(--cta-b));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      0 8px 24px -10px color-mix(in srgb, var(--cta-a) 70%, transparent);
+  }
+  /* Decorative light — the wordmark and hero accents, never body text. */
   .text-brand-gradient {
-    background: linear-gradient(135deg, var(--color-brand), var(--color-brand-2));
+    background: linear-gradient(120deg, var(--grad-text-a), var(--grad-text-b));
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
   }
 
-  .card-hover {
-    box-shadow: var(--shadow-card);
-    transition:
-      transform var(--duration-base) cubic-bezier(0.2, 0.7, 0.3, 1),
-      box-shadow var(--duration-base) cubic-bezier(0.2, 0.7, 0.3, 1),
-      border-color var(--duration-base) ease;
+  .eyebrow {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--color-faint);
   }
-  .card-hover:hover {
-    box-shadow: var(--shadow-card-hover);
-    border-color: color-mix(in srgb, var(--color-brand) 35%, var(--color-rule));
+
+  /* Headline financial figures — large, tight, tabular so a counting value never shifts width. */
+  .figure {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum';
+    letter-spacing: -0.04em;
+    line-height: 1;
   }
 
   /*
-   * Translucent "material" surfaces — the glass half of the Apple redesign.
-   * `.glass` is for things that sit over moving content (header, dialog/
-   * sheet backdrops-adjacent chrome); `.glass-strong` is more opaque, for a
-   * sheet/dialog's own body where text needs to stay reliably legible
-   * regardless of what's behind it. One translucent layer, content under it
-   * — never glass stacked on glass.
+   * Chrome glass — the dock, top-level sheets, toasts. Real backdrop blur,
+   * reserved for surfaces that sit over detailed, moving content.
    */
   .glass {
-    background: color-mix(in srgb, var(--color-raised) 72%, transparent);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    border: 1px solid color-mix(in srgb, var(--color-rule) 35%, transparent);
+    background: var(--glass-chrome);
+    backdrop-filter: blur(22px) saturate(170%);
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid var(--glass-edge);
+    box-shadow: var(--glass-sheen), var(--shadow-pop);
   }
   .glass-strong {
-    background: color-mix(in srgb, var(--color-raised) 88%, transparent);
-    backdrop-filter: blur(28px) saturate(180%);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-    border: 1px solid color-mix(in srgb, var(--color-rule) 35%, transparent);
+    background: var(--glass-sheet);
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    border: 1px solid var(--glass-edge);
+    box-shadow: var(--glass-sheen), var(--shadow-pop);
   }
 
   /*
-   * A Sheet's backdrop: opacity is driven every spring frame by writing
-   * `--backdrop-opacity` directly via ref (see components/Sheet.tsx), not
-   * through React state — a modal open/close animation repaints every
-   * frame for its whole (sometimes long, e.g. Full history) duration, and
-   * routing that through a re-render would re-render its children too.
-   * Blur is tied to the same variable so it ramps in with the fade instead
-   * of blurring the page behind an invisible, not-yet-opened sheet.
+   * Spatial cards — the bento surfaces. No backdrop blur on purpose: they sit
+   * over an already-diffuse aurora, so a blur pass per card per frame would
+   * cost GPU time for almost no visible difference. Depth comes from a
+   * translucent gradient fill, a lit top edge, a cursor spotlight (::before)
+   * and a cursor-tracking rim light (::after), all driven by CSS variables
+   * that lib/spatial.ts writes directly — no React re-render per mouse move.
    */
-  .sheet-backdrop {
-    --backdrop-opacity: 0;
-    background: color-mix(in srgb, var(--color-ink) calc(var(--backdrop-opacity) * 40%), transparent);
-    backdrop-filter: blur(calc(var(--backdrop-opacity) * 6px));
-    -webkit-backdrop-filter: blur(calc(var(--backdrop-opacity) * 6px));
+  .spatial {
+    position: relative;
+    isolation: isolate;
+    border-radius: var(--radius-2xl);
+    background:
+      linear-gradient(165deg, var(--glass-tint), transparent 38%),
+      var(--glass-fill);
+    border: 1px solid var(--glass-edge);
+    box-shadow: var(--glass-sheen), var(--shadow-card);
+    transition:
+      box-shadow 0.45s var(--ease-out-quint),
+      border-color 0.45s var(--ease-out-quint);
+  }
+  .spatial[data-tilt] {
+    transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .spatial::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(560px circle at var(--mx, 50%) var(--my, -30%), var(--spot-color), transparent 55%);
+    opacity: var(--spot, 0);
+    transition: opacity 0.4s var(--ease-out-quint);
+  }
+  .spatial::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 0%), var(--rim-color), transparent 70%);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: var(--spot, 0);
+    transition: opacity 0.4s var(--ease-out-quint);
+  }
+  .spatial:hover {
+    box-shadow: var(--glass-sheen), var(--shadow-card-hover);
   }
 
-  /*
-   * Row actions (edit/delete, the reorder drag handle) used to stay at
-   * opacity-0 until `:hover` on the row's `.group` — on a touch device
-   * there is no hover state to reveal them, so they were fully invisible
-   * and undiscoverable, not just subtle. Only hide-until-hover where a
-   * real hover-capable pointer exists (a mouse/trackpad); every touch,
-   * hybrid or coarse-pointer device keeps these fully visible instead.
-   */
+  /* A slowly travelling gradient edge — only on the one or two hero surfaces, never every card. */
+  .edge-flow::after {
+    opacity: 1;
+    background:
+      radial-gradient(300px circle at var(--mx, 50%) var(--my, 0%), var(--rim-color), transparent 70%),
+      conic-gradient(
+        from var(--angle),
+        transparent 0deg,
+        color-mix(in srgb, var(--color-glow-1) 85%, transparent) 70deg,
+        color-mix(in srgb, var(--color-glow-2) 75%, transparent) 130deg,
+        transparent 200deg,
+        transparent 360deg
+      );
+    animation: spin-angle 9s linear infinite;
+  }
+  [data-ambient='off'] .edge-flow::after {
+    animation-play-state: paused;
+  }
+
+  /* Edit/delete/drag controls: visible on touch, revealed on hover for mouse users. */
   .reveal {
     opacity: 1;
   }
   @media (hover: hover) and (pointer: fine) {
     .reveal {
       opacity: 0;
+      transition: opacity var(--duration-fast) ease;
     }
     .group:hover .reveal,
     .reveal:focus,
@@ -320,15 +450,7 @@
     }
   }
 
-  /*
-   * Press feedback — responds the instant a finger/cursor goes down, not on
-   * release (principle 1). The actual scale-down is driven by a real spring
-   * (lib/pressSpring.ts sets `--press-scale` every frame on pointerdown/up),
-   * not a CSS transition, specifically so a rapid second tap before the
-   * release animation finishes retargets smoothly instead of restarting —
-   * `transform` is therefore deliberately left out of this element's own
-   * transition list, since the spring already owns it frame-by-frame.
-   */
+  /* Press feedback — scale driven frame-by-frame by lib/pressSpring.ts. */
   .press {
     --press-scale: 1;
     transform: scale(var(--press-scale, 1));
@@ -339,25 +461,430 @@
   }
   .press:hover {
     box-shadow: var(--shadow-raised-hover);
-    filter: brightness(1.04);
+    filter: brightness(1.06);
   }
 
-  /* Smooth capsule fill for budget/usage bars — replaces the old notched-
-     segment meter texture, which read as retro console chrome rather than
-     the plain glass progress indicator this redesign calls for. */
+  /* Secondary glass button. */
+  .btn-glass {
+    border: 1px solid var(--glass-edge-hi);
+    background: color-mix(in srgb, var(--color-raised) 45%, transparent);
+    color: var(--color-muted);
+    transition:
+      color var(--duration-base) ease,
+      border-color var(--duration-base) ease,
+      background-color var(--duration-base) ease;
+  }
+  .btn-glass:hover {
+    color: var(--color-ink);
+    border-color: color-mix(in srgb, var(--color-brand) 55%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  }
+
   .bar-fill {
     border-radius: 999px;
-    transition: width var(--duration-slow) cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 0.9s var(--ease-out-expo);
   }
 
-  .theme-transition,
-  .theme-transition * {
-    transition:
-      background-color var(--duration-base) ease,
-      border-color var(--duration-base) ease,
-      color var(--duration-base) ease,
-      box-shadow var(--duration-base) ease;
+  .sheet-backdrop {
+    --backdrop-opacity: 0;
+    background: color-mix(in srgb, #02030a calc(var(--backdrop-opacity) * 55%), transparent);
+    backdrop-filter: blur(calc(var(--backdrop-opacity) * 8px));
+    -webkit-backdrop-filter: blur(calc(var(--backdrop-opacity) * 8px));
   }
+
+  .skeleton {
+    background: linear-gradient(
+      100deg,
+      color-mix(in srgb, var(--color-raised) 60%, transparent) 30%,
+      color-mix(in srgb, var(--color-raised-2) 90%, transparent) 50%,
+      color-mix(in srgb, var(--color-raised) 60%, transparent) 70%
+    );
+    background-size: 300% 100%;
+    animation: shimmer 1.6s linear infinite;
+    border-radius: var(--radius-xl);
+  }
+
+  /* Staggered list entry — `--i` set per row. */
+  .stagger-in {
+    animation: rise-in 0.55s var(--ease-out-expo) backwards;
+    animation-delay: calc(var(--i, 0) * 35ms);
+  }
+  .row-exit {
+    animation: row-out 0.24s var(--ease-out-quint) forwards;
+    pointer-events: none;
+  }
+}
+
+/* Sparklines draw left-to-right; the latest-value marker lands after. */
+.spark-reveal {
+  animation: spark-reveal 1.3s var(--ease-out-expo) backwards;
+  animation-delay: 0.25s;
+}
+.spark-dot {
+  animation: fade-in 0.5s ease-out backwards;
+  animation-delay: 1.1s;
+}
+
+/* ------------------------------ Aurora field ------------------------------ */
+
+.aurora {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--color-glow-3) 22%, transparent), transparent 60%),
+    var(--color-paper);
+  view-transition-name: aurora;
+}
+.aurora-blob {
+  position: absolute;
+  border-radius: 50%;
+  opacity: var(--aurora-opacity);
+  will-change: transform;
+  animation: drift var(--dur, 34s) ease-in-out infinite alternate;
+}
+.aurora-blob.b1 {
+  width: 62vmax;
+  height: 62vmax;
+  left: -18vmax;
+  top: -26vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-glow-1) 62%, transparent), transparent);
+  --dur: 38s;
+}
+.aurora-blob.b2 {
+  width: 54vmax;
+  height: 54vmax;
+  right: -20vmax;
+  top: -8vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-glow-2) 42%, transparent), transparent);
+  --dur: 44s;
+  animation-direction: alternate-reverse;
+}
+.aurora-blob.b3 {
+  width: 70vmax;
+  height: 46vmax;
+  left: 10vmax;
+  bottom: -30vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-glow-3) 55%, transparent), transparent);
+  --dur: 52s;
+}
+.aurora-blob.b4 {
+  width: 34vmax;
+  height: 34vmax;
+  left: 38vmax;
+  top: 18vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-glow-4) 26%, transparent), transparent);
+  --dur: 30s;
+  animation-direction: alternate-reverse;
+}
+.aurora-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(color-mix(in srgb, var(--color-ink) 9%, transparent) 1px, transparent 1.4px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 10%, transparent 75%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 10%, transparent 75%);
+  opacity: 0.5;
+}
+.aurora-grain {
+  position: absolute;
+  inset: -50%;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.aurora-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 50% 40%, transparent 55%, color-mix(in srgb, var(--color-paper) 75%, transparent));
+}
+[data-theme='emerald'] .aurora-horizon {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(226 203 140 / 0.55), transparent);
+  box-shadow: 0 0 40px 6px rgb(213 189 122 / 0.18);
+}
+[data-ambient='off'] .aurora-blob {
+  animation-play-state: paused;
+}
+
+/* Budget capsule surface — decorative, so it rests whenever ambient motion is off. */
+.liquid-wave {
+  animation: wave 5.5s linear infinite;
+}
+[data-ambient='off'] .liquid-wave {
+  animation-play-state: paused;
+}
+
+/* A slow highlight travelling along goal progress capsules. */
+.goal-shine {
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.38) 50%, transparent 70%);
+  background-size: 250% 100%;
+  animation: shimmer 3.4s linear infinite;
+}
+[data-ambient='off'] .goal-shine {
+  animation: none;
+  opacity: 0;
+}
+
+/* Goal celebration particles. */
+.confetti-piece {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 9px;
+  border-radius: 2px;
+  animation: float-up 1.3s var(--ease-out-quint) forwards;
+  pointer-events: none;
+}
+
+/* ------------------------------ Wallet cards ------------------------------ */
+
+.wallet-card {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(var(--lift));
+  transition:
+    --lift 0.45s var(--ease-out-expo),
+    box-shadow 0.45s var(--ease-out-quint);
+}
+@media (hover: hover) {
+  .wallet-card:hover {
+    --lift: -8px;
+  }
+}
+.wallet-sheen {
+  background: radial-gradient(280px circle at var(--mx, 30%) var(--my, 0%), rgb(255 255 255 / 0.24), transparent 60%);
+  opacity: var(--spot, 0);
+  transition: opacity 0.4s var(--ease-out-quint);
+  mix-blend-mode: soft-light;
+}
+
+/* ------------------------------ Floating dock ----------------------------- */
+
+.dock {
+  view-transition-name: dock;
+}
+.dock-item {
+  --mag: 1;
+  /* Folds in .press's spring scale too — this rule would otherwise override it. */
+  transform: translateY(calc((var(--mag) - 1) * -14px)) scale(calc(var(--mag) * var(--press-scale, 1)));
+  transform-origin: 50% 100%;
+}
+
+/* ---------------------------- Cinematic intro ----------------------------- */
+
+[data-intro='play'] .aurora {
+  animation: light-up 1.8s var(--ease-out-quint) backwards;
+}
+[data-intro='play'] .intro-rise {
+  animation: rise-in 0.9s var(--ease-out-expo) backwards;
+  animation-delay: calc(180ms + var(--i, 0) * 60ms);
+}
+[data-intro='play'] .intro-fade {
+  animation: fade-in 1s var(--ease-out-quint) backwards;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+[data-intro='play'] .intro-dock {
+  animation: dock-in 1s var(--ease-out-expo) backwards;
+  animation-delay: 650ms;
+}
+[data-intro='play'] .brand-mark .stroke {
+  stroke-dasharray: 120;
+  animation: draw 1.4s var(--ease-out-quint) backwards;
+}
+[data-intro='play'] .brand-mark .core {
+  animation: core-glow 1.6s var(--ease-out-quint) backwards;
+  animation-delay: 0.5s;
+}
+
+/* --------------------------- View transitions ----------------------------- */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.42s;
+  animation-timing-function: var(--ease-out-expo);
+}
+::view-transition-old(root) {
+  animation-name: vt-out;
+}
+::view-transition-new(root) {
+  animation-name: vt-in;
+}
+.vt-theme::view-transition-old(root) {
+  animation: none;
+}
+.vt-theme::view-transition-new(root) {
+  animation: vt-reveal 0.75s cubic-bezier(0.65, 0, 0.25, 1);
+}
+.vt-theme .dock,
+.vt-theme .aurora {
+  view-transition-name: none;
+}
+
+/* -------------------------------- Keyframes ------------------------------- */
+
+@keyframes spin-angle {
+  to {
+    --angle: 360deg;
+  }
+}
+@keyframes drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(6vmax, 4vmax, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-4vmax, 7vmax, 0) scale(0.94);
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes row-out {
+  to {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+@keyframes dock-in {
+  /* Composes with Tailwind's separate `translate` property (the -50% centering), so only Y here. */
+  from {
+    opacity: 0;
+    transform: translateY(40px) scale(0.92);
+  }
+}
+@keyframes light-up {
+  from {
+    opacity: 0;
+    filter: brightness(0.4);
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 120;
+  }
+}
+@keyframes core-glow {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -150% 0;
+  }
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.995);
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes vt-reveal {
+  from {
+    clip-path: circle(0 at var(--vt-x) var(--vt-y));
+  }
+  to {
+    clip-path: circle(150vmax at var(--vt-x) var(--vt-y));
+  }
+}
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.6) rotate(0deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+  }
+}
+@keyframes spark-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes month-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+    filter: blur(4px);
+  }
+}
+@keyframes month-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+    filter: blur(4px);
+  }
+}
+@keyframes orbit-travel {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.94);
+  }
+}
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes wave {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* --------------------------------- Motion --------------------------------- */
+
+/* Minimal: no decorative animation at all; state changes keep a short, functional transition. */
+[data-motion='minimal'] *,
+[data-motion='minimal'] *::before,
+[data-motion='minimal'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0ms !important;
+  transition-duration: 90ms !important;
+  transition-delay: 0ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -365,6 +892,8 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
   }
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Category, IncomeCategory } from '../types';
 import { PALETTE, suggestedColor } from '../lib/colors';
 import { Sheet } from './Sheet';
+import { SegmentedControl } from './ui/SegmentedControl';
 import { addCategory, addIncomeCategory, reorder, softDelete, updateCategory, updateIncomeCategory } from '../lib/store';
 import { IconBadge, iconFor } from '../lib/icons';
 import { guessCategoryIcon, guessIncomeIcon } from '../lib/iconGuess';
@@ -103,22 +104,18 @@ export function CategoriesModal({
             </button>
           </div>
 
-          <div className="border-b border-rule px-5 pt-3">
-            <div className="flex overflow-hidden rounded-lg border border-rule">
-              {(['expense', 'income'] as const).map((t, i) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => switchKind(t)}
-                  aria-pressed={kind === t}
-                  className={`flex-1 py-1.5 text-[13px] font-medium ${i > 0 ? 'border-l border-rule' : ''} ${
-                    kind === t ? 'bg-brand text-paper' : 'bg-raised text-faint hover:text-muted'
-                  }`}
-                >
-                  {t === 'expense' ? 'Budget categories' : 'Income sources'}
-                </button>
-              ))}
-            </div>
+          <div className="border-b border-rule px-5 pt-1">
+            <SegmentedControl
+              ariaLabel="Category kind"
+              fullWidth
+              className="mb-3"
+              value={kind}
+              onChange={switchKind}
+              options={[
+                { value: 'expense', label: 'Budget categories' },
+                { value: 'income', label: 'Income sources' },
+              ]}
+            />
           </div>
 
           <div className="border-b border-rule px-5 py-3">
@@ -139,7 +136,7 @@ export function CategoriesModal({
                 type="button"
                 onClick={() => void add()}
                 disabled={!newName.trim()}
-                className="press shrink-0 rounded-lg bg-brand-gradient px-3 py-1.5 text-[13px] font-medium text-white shadow-card disabled:opacity-50"
+                className="press shrink-0 rounded-lg bg-brand-gradient px-3 py-1.5 text-[13px] font-medium text-on-cta shadow-card disabled:opacity-50"
               >
                 Add
               </button>

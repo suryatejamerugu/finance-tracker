@@ -1,26 +1,74 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Link2, Pencil, Plus, Sparkles, Target, Trash2 } from 'lucide-react';
 import type { Account, SavingsGoal, Settings } from '../types';
 import { formatMoney, HIDDEN_AMOUNT, parseAmount } from '../lib/money';
 import { goalProgress } from '../lib/selectors';
 import { reorder, setSavingsGoalProgress, softDelete } from '../lib/store';
-import { IconBadge, iconFor } from '../lib/icons';
-import { EmptyRow } from './Panel';
+import { iconFor } from '../lib/icons';
+import { isMinimalMotion } from '../lib/prefs';
+import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
+import { ProgressRing } from './ui/ProgressRing';
+import { Celebration } from './ui/Celebration';
 import { DragHandle, SortableList, SortableRow } from './dnd';
-import { EditIcon } from './icons';
 import { SavingsGoalModal } from './SavingsGoalModal';
 
+const CELEBRATED_KEY = 'ft.celebratedGoals';
+
+function readCelebrated(): Set<string> | null {
+  try {
+    const raw = localStorage.getItem(CELEBRATED_KEY);
+    return raw ? new Set(JSON.parse(raw) as string[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCelebrated(ids: Set<string>) {
+  try {
+    localStorage.setItem(CELEBRATED_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Not critical — worst case a celebration replays once.
+  }
+}
+
 /**
- * Two ways a goal tracks progress, side by side in the same list: unlinked,
- * "saved so far" is a plain number typed in by hand, same as a category's
- * budget; linked to an account, it's derived from that account's real
- * balance (see goalAllocations() in selectors.ts for the contribution rule)
- * and shown read-only, with the account named so it's never a mystery where
- * the number comes from.
- *
- * Always drag-to-reorder and internally scrolling, on the dashboard card
- * and anywhere else this renders — unlike Budget/Accounts there's no
- * separate "compact preview, full view has the real controls" split, since
- * that split was exactly what left the dashboard card unable to reorder.
+ * Celebrates a goal only at the moment it actually crosses its target.
+ * The first time this runs (no record yet), every goal that's already
+ * reached is recorded silently — it was achieved before, not just now.
+ * A goal that later drops back below target is forgotten, so reaching it
+ * again is a new milestone.
+ */
+function useGoalCelebrations(reachedIds: string[]): Set<string> {
+  const [bursting, setBursting] = useState<Set<string>>(new Set());
+  const key = reachedIds.slice().sort().join(',');
+
+  useEffect(() => {
+    const stored = readCelebrated();
+    const reached = new Set(reachedIds);
+    if (stored === null) {
+      writeCelebrated(reached);
+      return;
+    }
+    const fresh = [...reached].filter((id) => !stored.has(id));
+    const next = new Set([...stored].filter((id) => reached.has(id)));
+    fresh.forEach((id) => next.add(id));
+    writeCelebrated(next);
+    if (fresh.length === 0 || isMinimalMotion()) return;
+    setBursting(new Set(fresh));
+    const t = window.setTimeout(() => setBursting(new Set()), 1700);
+    return () => window.clearTimeout(t);
+    // Keyed on the set of reached goals, not the array's identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  return bursting;
+}
+
+/**
+ * Goals as progress rings and capsules. Unlinked goals take a typed "saved
+ * so far" (edited inline, like a budget); goals linked to an account derive
+ * progress from that account's real balance and show which account. A goal
+ * that crosses its target gets a one-time celebration.
  */
 export function SavingsGoals({
   goals,
@@ -29,7 +77,6 @@ export function SavingsGoals({
   accounts,
   allocations,
   onChanged,
-  compact,
   hideBalances,
 }: {
   goals: SavingsGoal[];
@@ -40,7 +87,6 @@ export function SavingsGoals({
   /** Derived saved-amount per account-linked goal id — see goalAllocations(). */
   allocations: Map<string, number>;
   onChanged: () => void;
-  /** Dashboard card: a shorter internal scroll height. Omit for a taller, full-page view. */
   compact?: boolean;
   hideBalances?: boolean;
 }) {
@@ -48,6 +94,14 @@ export function SavingsGoals({
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<SavingsGoal | null>(null);
   const accountName = new Map(accounts.map((a) => [a.id, a.name]));
+
+  const rows = goals.map((g) => {
+    const saved = g.accountId ? (allocations.get(g.id) ?? 0) : g.savedAmount;
+    const pct = goalProgress(saved, g.targetAmount);
+    const reached = g.targetAmount > 0 && saved >= g.targetAmount;
+    return { g, saved, pct, reached };
+  });
+  const bursting = useGoalCelebrations(rows.filter((r) => r.reached).map((r) => r.g.id));
 
   async function remove(name: string, id: string) {
     if (!window.confirm(`Delete "${name}"? This only removes the goal — it never touched any account.`)) return;
@@ -60,121 +114,118 @@ export function SavingsGoals({
     onChanged();
   }
 
-  const Row = (g: SavingsGoal, handle: Parameters<typeof DragHandle>[0] | null) => {
-    const money = (c: number) => formatMoney(c, { currency: g.currency, locale });
-    const linked = g.accountId ? accountName.get(g.accountId) : null;
-    const saved = g.accountId ? (allocations.get(g.id) ?? 0) : g.savedAmount;
-    const pct = goalProgress(saved, g.targetAmount);
-    const reached = g.targetAmount > 0 && saved >= g.targetAmount;
-    return (
-      <div className="group bg-raised px-3.5 py-2.5">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-1.5">
-            {handle && <DragHandle {...handle} />}
-            <IconBadge icon={iconFor(g.icon)} color={g.color} size={20} />
-            <span className="truncate text-[13.5px]">{g.name}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <span className={`num text-[12px] ${reached ? 'text-under' : 'text-faint'}`}>
-              {reached ? 'reached' : `${Math.round(pct)}%`}
-            </span>
-            <button
-              type="button"
-              onClick={() => setEditing(g)}
-              aria-label={`Edit ${g.name}`}
-              className="reveal p-2 -m-2 text-faint hover:text-brand"
-            >
-              <EditIcon />
-            </button>
-            <button
-              type="button"
-              onClick={() => void remove(g.name, g.id)}
-              aria-label={`Delete ${g.name}`}
-              className="reveal p-2 -m-2 text-[14px] text-faint hover:text-over"
-            >
-              ×
-            </button>
-          </span>
-        </div>
-
-        <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-rule/25">
-          <div className={`bar-fill h-full ${reached ? 'bg-under' : 'bg-brand'}`} style={{ width: `${pct}%` }} />
-        </div>
-
-        <div className="mt-1.5 flex items-baseline justify-between gap-2">
-          {hideBalances ? (
-            <span className="num text-[12px] text-faint">{HIDDEN_AMOUNT}</span>
-          ) : linked ? (
-            <span className="num text-[12px] text-muted" title={`Derived from ${linked}'s balance`}>
-              {money(saved)}
-            </span>
-          ) : (
-            <input
-              key={g.savedAmount}
-              defaultValue={(g.savedAmount / 100).toFixed(2)}
-              onBlur={async (e) => {
-                await setSavingsGoalProgress(g.id, parseAmount(e.target.value) ?? 0);
-                onChanged();
-              }}
-              inputMode="decimal"
-              aria-label={`Saved so far for ${g.name}`}
-              className="num w-20 rounded border border-transparent bg-transparent px-1 py-0.5 text-[12px] text-muted outline-none hover:border-rule focus:border-brand focus:text-ink"
-            />
-          )}
-          <span className="num text-[12px] text-faint">of {hideBalances ? HIDDEN_AMOUNT : money(g.targetAmount)}</span>
-        </div>
-        {linked && <div className="mt-1 text-[10.5px] text-faint">linked: {linked}</div>}
-      </div>
-    );
-  };
-
   return (
     <>
-      <section className="mb-5">
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <h2 className="text-[15px] font-medium">Savings goals</h2>
-          <button type="button" onClick={() => setCreating(true)} className="py-1 -my-1 text-[12.5px] text-muted hover:text-brand">
-            New goal
-          </button>
-        </div>
+      <SpatialCard aria-labelledby="goals-title" className="flex h-full flex-col p-5 sm:p-6">
+        <CardHeader
+          id="goals-title"
+          eyebrow="Goals"
+          title="Savings goals"
+          action={
+            <button type="button" onClick={() => setCreating(true)} className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]">
+              <Plus size={13} aria-hidden="true" /> New goal
+            </button>
+          }
+        />
 
-        <div className="rounded-xl border border-rule bg-raised shadow-card card-hover">
-          {goals.length === 0 ? (
-            <EmptyRow>No savings goals yet.</EmptyRow>
-          ) : (
-            <div className={`${compact ? 'max-h-[240px]' : 'max-h-[480px]'} divide-y divide-rule overflow-y-auto`}>
-              <SortableList ids={goals.map((g) => g.id)} onReorder={handleReorder}>
-                {goals.map((g) => (
+        {goals.length === 0 ? (
+          <EmptyState icon={<Target size={18} />}>No savings goals yet — set one and watch it fill as you save.</EmptyState>
+        ) : (
+          <div className="-mx-2 mt-4 max-h-[520px] overflow-y-auto">
+            <SortableList ids={goals.map((g) => g.id)} onReorder={handleReorder}>
+              {rows.map(({ g, saved, pct, reached }, i) => {
+                const money = (c: number) => formatMoney(c, { currency: g.currency, locale });
+                const linked = g.accountId ? accountName.get(g.accountId) : null;
+                const Icon = iconFor(g.icon);
+                return (
                   <SortableRow key={g.id} id={g.id}>
-                    {(handle) => Row(g, handle)}
+                    {(handle) => (
+                      <div className="stagger-in group flex items-center gap-3.5 rounded-2xl px-2 py-3 hover:bg-raised/35" style={{ ['--i' as string]: i }}>
+                        <DragHandle {...handle} />
+                        <div className="relative">
+                          <ProgressRing value={pct / 100} size={58} stroke={6} tone={reached ? 'under' : 'brand'} label={`${g.name}: ${Math.round(pct)}% of target`}>
+                            <span style={{ color: g.color }}>
+                              <Icon size={18} strokeWidth={2} aria-hidden="true" />
+                            </span>
+                          </ProgressRing>
+                          {bursting.has(g.id) && <Celebration />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="truncate text-[14px] font-medium text-ink">{g.name}</span>
+                            {reached ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-under-soft px-2 py-0.5 text-[11px] font-medium text-under">
+                                <Sparkles size={11} aria-hidden="true" /> Reached
+                              </span>
+                            ) : (
+                              <span className="num shrink-0 text-[12.5px] font-semibold text-ink">{Math.round(pct)}%</span>
+                            )}
+                          </div>
+                          <div className="mt-2 h-[7px] overflow-hidden rounded-full bg-rule" aria-hidden="true">
+                            <div
+                              className="relative h-full overflow-hidden rounded-full transition-[width] duration-1000 ease-[var(--ease-out-expo)]"
+                              style={{
+                                width: `${pct}%`,
+                                background: reached
+                                  ? 'linear-gradient(90deg, var(--color-under), var(--color-brand-2))'
+                                  : `linear-gradient(90deg, color-mix(in srgb, ${g.color} 70%, var(--color-accent)), ${g.color})`,
+                              }}
+                            >
+                              <span className="goal-shine absolute inset-0" />
+                            </div>
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+                            {hideBalances ? (
+                              <span className="num text-faint">{HIDDEN_AMOUNT}</span>
+                            ) : linked ? (
+                              <span className="num text-muted" title={`Derived from ${linked}'s balance`}>
+                                {money(saved)}
+                              </span>
+                            ) : (
+                              <input
+                                key={g.savedAmount}
+                                defaultValue={(g.savedAmount / 100).toFixed(2)}
+                                onBlur={async (e) => {
+                                  await setSavingsGoalProgress(g.id, parseAmount(e.target.value) ?? 0);
+                                  onChanged();
+                                }}
+                                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                                inputMode="decimal"
+                                aria-label={`Saved so far for ${g.name}`}
+                                className="num w-24 rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-[11.5px] text-muted outline-none hover:border-rule focus:border-brand focus:bg-raised/70 focus:text-ink"
+                              />
+                            )}
+                            <span className="num text-faint">of {hideBalances ? HIDDEN_AMOUNT : money(g.targetAmount)}</span>
+                          </div>
+                          {linked && (
+                            <div className="mt-1 inline-flex items-center gap-1 text-[10.5px] text-faint">
+                              <Link2 size={10} aria-hidden="true" /> {linked}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex flex-col gap-0.5">
+                          <button type="button" onClick={() => setEditing(g)} aria-label={`Edit ${g.name}`} className="reveal rounded-lg p-1.5 text-faint hover:text-brand">
+                            <Pencil size={13} aria-hidden="true" />
+                          </button>
+                          <button type="button" onClick={() => void remove(g.name, g.id)} aria-label={`Delete ${g.name}`} className="reveal rounded-lg p-1.5 text-faint hover:text-over">
+                            <Trash2 size={13} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </SortableRow>
-                ))}
-              </SortableList>
-            </div>
-          )}
-        </div>
-      </section>
+                );
+              })}
+            </SortableList>
+          </div>
+        )}
+      </SpatialCard>
 
       {creating && (
-        <SavingsGoalModal
-          editing={null}
-          existingCount={goals.length}
-          defaultCurrency={defaultCurrency}
-          accounts={accounts}
-          onChanged={onChanged}
-          onClose={() => setCreating(false)}
-        />
+        <SavingsGoalModal editing={null} existingCount={goals.length} defaultCurrency={defaultCurrency} accounts={accounts} onChanged={onChanged} onClose={() => setCreating(false)} />
       )}
-
       {editing && (
-        <SavingsGoalModal
-          editing={editing}
-          existingCount={goals.length}
-          defaultCurrency={defaultCurrency}
-          accounts={accounts}
-          onChanged={onChanged}
-          onClose={() => setEditing(null)}
-        />
+        <SavingsGoalModal editing={editing} existingCount={goals.length} defaultCurrency={defaultCurrency} accounts={accounts} onChanged={onChanged} onClose={() => setEditing(null)} />
       )}
     </>
   );

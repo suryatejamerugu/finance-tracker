@@ -61,7 +61,7 @@ export function DataMenu({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  const btn = 'rounded-lg border border-rule px-3 py-1.5 text-[13px] text-muted hover:border-brand hover:text-brand';
+  const btn = 'btn-glass press rounded-full px-4 py-2 text-[13px]';
 
   return (
     <>
@@ -111,7 +111,7 @@ export function DataMenu({ onChanged }: { onChanged: () => void }) {
               <button
                 type="button"
                 onClick={requestClose}
-                className="press flex-1 rounded-lg border border-rule py-2.5 text-[14px]"
+                className="btn-glass press flex-1 rounded-full py-2.5 text-[14px]"
               >
                 Cancel
               </button>
@@ -119,7 +119,7 @@ export function DataMenu({ onChanged }: { onChanged: () => void }) {
                 type="button"
                 disabled={busy}
                 onClick={() => void confirmRestore()}
-                className="press flex-1 rounded-lg bg-over py-2.5 text-[14px] font-medium text-white shadow-card disabled:opacity-50"
+                className="press flex-1 rounded-full bg-over py-2.5 text-[14px] font-medium text-paper disabled:opacity-50"
               >
                 {busy ? 'Restoring…' : 'Replace my data'}
               </button>

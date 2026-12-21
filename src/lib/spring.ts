@@ -1,3 +1,5 @@
+import { isMinimalMotion } from './prefs';
+
 /**
  * A real damped-harmonic-oscillator spring, parametrized the way Apple's own
  * APIs are (response + dampingFraction) rather than duration + easing curve —
@@ -22,10 +24,17 @@ export const SPRING = {
   press: { response: 0.15, dampingFraction: 1 },
   /** Apple cheat sheet: "Drawer / sheet" — damping 0.8, response 0.3. */
   sheet: { response: 0.3, dampingFraction: 0.82 },
+  /** Sliding indicators (dock, segmented controls) — a hint of overshoot so they read as physical. */
+  indicator: { response: 0.38, dampingFraction: 0.78 },
+  /** Card tilt following the pointer — soft and slightly loose, settles back gently. */
+  tilt: { response: 0.45, dampingFraction: 0.72 },
+  /** Financial counters rolling to their value — slow enough to read as a count, never overshooting a real number. */
+  count: { response: 1.1, dampingFraction: 1 },
 } satisfies Record<string, SpringConfig>;
 
+/** OS reduced-motion, or the in-app Minimal motion setting — either one means springs snap instead of animating. */
 export function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return isMinimalMotion();
 }
 
 /**
@@ -107,17 +116,19 @@ export class Spring {
 
   private loop = (now: number) => {
     if (this.last == null) this.last = now;
-    const dt = Math.min((now - this.last) / 1000, 1 / 30);
+    // Integrate the real elapsed time in fixed 1/120s sub-steps, so a slow
+    // device (or a frame stalled behind heavy rendering) still reaches the
+    // target on schedule instead of running in slow motion. Capped so a tab
+    // returning from the background doesn't integrate seconds at once.
+    const elapsed = Math.min((now - this.last) / 1000, 0.25);
     this.last = now;
 
     const { response, dampingFraction } = this.config;
     const stiffness = ((2 * Math.PI) / response) ** 2;
     const damping = (4 * Math.PI * dampingFraction) / response;
 
-    // Two sub-steps of semi-implicit Euler per frame — cheap and stable
-    // enough for UI-scale springs without needing a stiffer integrator.
-    const steps = 2;
-    const subDt = dt / steps;
+    const steps = Math.max(1, Math.ceil(elapsed * 120));
+    const subDt = elapsed / steps;
     for (let i = 0; i < steps; i++) {
       const accel = -stiffness * (this.value - this.target) - damping * this.velocity;
       this.velocity += accel * subDt;

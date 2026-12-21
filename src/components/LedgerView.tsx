@@ -21,8 +21,8 @@ import {
 } from '../lib/selectors';
 import { formatMoney, HIDDEN_AMOUNT, monthLabel, parseAmount, todayISO } from '../lib/money';
 import { softDelete } from '../lib/store';
-import { IconBadge } from '../lib/icons';
 import { EmptyRow } from './Panel';
+import { SegmentedControl } from './ui/SegmentedControl';
 import { EditIcon } from './icons';
 import type { AddKind, EditingRow } from './AddModal';
 
@@ -239,13 +239,16 @@ export function LedgerView({
     >
       {(requestClose) => (
       <>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-5 py-3.5">
-          <h2 className="text-[15px] font-medium">Full history</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-5 pb-4 pt-4">
+          <div>
+            <div className="eyebrow mb-1">Ledger</div>
+            <h2 className="text-[20px] font-semibold">Full history</h2>
+          </div>
           <button
             type="button"
             onClick={requestClose}
             aria-label="Close"
-            className="p-2 -m-2 text-[16px] text-muted hover:text-ink"
+            className="btn-glass flex h-9 w-9 items-center justify-center rounded-full text-[15px]"
           >
             ✕
           </button>
@@ -260,45 +263,30 @@ export function LedgerView({
             }}
             placeholder="Search name, category, account…"
             aria-label="Search history"
-            className="min-w-[10rem] flex-1 rounded-lg border border-rule bg-paper px-3 py-1.5 text-[13px] outline-none focus:border-brand"
+            type="search"
+            className="min-w-[12rem] flex-1 rounded-full border border-rule bg-paper/60 px-4 py-2 text-[13px] outline-none transition-colors focus:border-brand"
           />
-          <div className="flex gap-1">
-            {(['all', 'expense', 'income', 'transfer'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setType(t);
-                  setVisible(PAGE);
-                }}
-                aria-current={type === t ? 'true' : undefined}
-                className={`rounded-md px-2.5 py-1 text-[12px] ${
-                  type === t ? 'bg-brand-soft text-brand' : 'text-faint hover:text-muted'
-                }`}
-              >
-                {t === 'all' ? 'All' : TYPE_LABEL[t]}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel="Filter by type"
+            size="xs"
+            value={type}
+            onChange={(t) => {
+              setType(t);
+              setVisible(PAGE);
+            }}
+            options={(['all', 'expense', 'income', 'transfer'] as const).map((t) => ({ value: t, label: t === 'all' ? 'All' : TYPE_LABEL[t] }))}
+          />
           {currencies.length > 1 && (
-            <div className="flex gap-1">
-              {(['all', ...currencies] as const).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    setLedgerCurrency(c);
-                    setVisible(PAGE);
-                  }}
-                  aria-current={ledgerCurrency === c ? 'true' : undefined}
-                  className={`rounded-md px-2.5 py-1 text-[12px] ${
-                    ledgerCurrency === c ? 'bg-brand-soft text-brand' : 'text-faint hover:text-muted'
-                  }`}
-                >
-                  {c === 'all' ? 'All currencies' : c}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel="Filter by currency"
+              size="xs"
+              value={ledgerCurrency}
+              onChange={(c) => {
+                setLedgerCurrency(c);
+                setVisible(PAGE);
+              }}
+              options={(['all', ...currencies] as string[]).map((c) => ({ value: c, label: c === 'all' ? 'All currencies' : c }))}
+            />
           )}
         </div>
 
@@ -354,7 +342,7 @@ export function LedgerView({
             <button
               type="button"
               onClick={exportCsv}
-              className="rounded-md border border-rule px-2.5 py-1 text-[12px] text-muted hover:border-brand hover:text-brand"
+              className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
             >
               Export CSV
             </button>
@@ -362,7 +350,7 @@ export function LedgerView({
               value={pdfMonth}
               onChange={(e) => setPdfMonth(e.target.value)}
               aria-label="Month for PDF report"
-              className="rounded-md border border-rule bg-paper px-2 py-1 text-[12px] text-muted outline-none focus:border-brand"
+              className="rounded-full border border-rule bg-paper/60 px-3 py-1.5 text-[12px] text-muted outline-none focus:border-brand"
             >
               {availableMonths.map((m) => (
                 <option key={m} value={m}>{monthLabel(m, locale)}</option>
@@ -373,7 +361,7 @@ export function LedgerView({
                 value={pdfCurrency}
                 onChange={(e) => setPdfCurrency(e.target.value)}
                 aria-label="Currency for PDF report"
-                className="rounded-md border border-rule bg-paper px-2 py-1 text-[12px] text-muted outline-none focus:border-brand"
+                className="rounded-full border border-rule bg-paper/60 px-3 py-1.5 text-[12px] text-muted outline-none focus:border-brand"
               >
                 {currencies.map((c) => (
                   <option key={c} value={c}>{c}</option>
@@ -384,7 +372,7 @@ export function LedgerView({
               type="button"
               onClick={() => void exportPickedMonthReport()}
               title="A one-page report for the selected month: budget breakdown plus that month's transactions."
-              className="rounded-md border border-rule px-2.5 py-1 text-[12px] text-muted hover:border-brand hover:text-brand"
+              className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
             >
               PDF: month
             </button>
@@ -392,7 +380,7 @@ export function LedgerView({
               type="button"
               onClick={() => void exportAllPdf()}
               title="Every row currently shown below (respects every active filter)."
-              className="rounded-md border border-rule px-2.5 py-1 text-[12px] text-muted hover:border-brand hover:text-brand"
+              className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
             >
               PDF: filtered ({filtered.length})
             </button>
@@ -479,47 +467,40 @@ export function LedgerView({
               {describeCriteria() ? `Nothing matches ${describeCriteria()}.` : 'Nothing logged yet.'}
             </EmptyRow>
           ) : (
-            <div className="divide-y divide-rule">
-              {shown.map((e) => (
-                <div key={`${e.type}-${e.id}`} className="group flex items-center gap-3 px-5 py-2.5">
-                  <IconBadge icon={e.icon} color={e.color} size={22} />
-                  <span
-                    className={`shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-medium ${TYPE_BADGE[e.type]}`}
-                  >
-                    {TYPE_LABEL[e.type]}
+            <ul className="space-y-0.5 px-3 py-2">
+              {shown.map((e, i) => (
+                <li
+                  key={`${e.type}-${e.id}`}
+                  className="stagger-in group flex items-center gap-3 rounded-2xl px-2 py-2.5 transition-colors hover:bg-raised/40"
+                  style={{ ['--i' as string]: Math.min(i, 18) }}
+                >
+                  <span className="relative shrink-0" aria-hidden="true">
+                    <span
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-rule"
+                      style={{ background: `color-mix(in srgb, ${e.color} 18%, transparent)`, color: e.color }}
+                    >
+                      <e.icon size={16} strokeWidth={1.9} />
+                    </span>
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13.5px]">{e.name}</div>
-                    <div className="truncate text-[11.5px] text-faint">
-                      {[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[13.5px] font-medium text-ink">{e.name}</span>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${TYPE_BADGE[e.type]}`}>{TYPE_LABEL[e.type]}</span>
                     </div>
+                    <div className="truncate text-[11.5px] text-faint">{[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}</div>
                   </div>
-                  <span
-                    className={`num shrink-0 text-[13.5px] ${
-                      e.amount < 0 ? 'text-over' : e.type === 'income' ? 'text-under' : ''
-                    }`}
-                  >
+                  <span className={`num shrink-0 text-[13.5px] font-semibold ${e.type === 'income' ? 'text-under' : e.type === 'transfer' ? 'text-brand-2' : 'text-ink'}`}>
                     {hideBalances ? HIDDEN_AMOUNT : money(e)}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => edit(e)}
-                    aria-label={`Edit ${e.name}`}
-                    className="reveal shrink-0 p-2 -m-2 text-faint hover:text-brand"
-                  >
+                  <button type="button" onClick={() => edit(e)} aria-label={`Edit ${e.name}`} className="reveal shrink-0 rounded-lg p-2 -m-1 text-faint hover:text-brand">
                     <EditIcon />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void remove(e)}
-                    aria-label={`Delete ${e.name}`}
-                    className="reveal shrink-0 p-2 -m-2 text-[14px] text-faint hover:text-over"
-                  >
+                  <button type="button" onClick={() => void remove(e)} aria-label={`Delete ${e.name}`} className="reveal shrink-0 rounded-lg p-2 -m-1 text-[14px] text-faint hover:text-over">
                     ×
                   </button>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
 
@@ -532,7 +513,7 @@ export function LedgerView({
             <button
               type="button"
               onClick={() => setVisible((v) => v + PAGE)}
-              className="rounded-md border border-rule px-2.5 py-1 text-brand hover:border-brand"
+              className="btn-glass press rounded-full px-3.5 py-1.5"
             >
               Show more
             </button>

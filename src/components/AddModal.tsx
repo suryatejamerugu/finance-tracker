@@ -353,7 +353,7 @@ export function AddModal({
         <button
           type="button"
           onClick={() => void save()}
-          className="press mt-5 w-full rounded-lg bg-brand-gradient py-3 text-[15px] font-medium text-white shadow-card hover:shadow-card-hover"
+          className="press mt-5 w-full rounded-full bg-brand-gradient py-3 text-[15px] font-medium text-on-cta shadow-card hover:shadow-card-hover"
         >
           {editing ? 'Save changes' : 'Save'}
         </button>

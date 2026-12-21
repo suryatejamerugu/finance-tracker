@@ -265,5 +265,21 @@ const amexPartialBalance = sel.buildAccountStatuses([amex], amexExpenses, [], [a
 const amexPartialStatus = sel.creditCardStatus(amex, amexPartialBalance, amexExpenses, [], [amexPartialPayment], '2026-10-01');
 eq('a partial payment only partly pays down what is due', amexPartialStatus.statementBalance, 14700);
 
+// --- Dashboard history (sparklines) and balance sheet (orbit / wallet header)
+eq('monthlyTotals: real per-month expense history, oldest first, deleted rows excluded',
+  sel.monthlyTotals(expenses, accounts, '2026-09', 3, 'USD', 'USD'), [0, 9000, 43844]);
+eq('monthlyTotals: income history',
+  sel.monthlyTotals(incomes, accounts, '2026-09', 2, 'USD', 'USD'), [203000, 203000]);
+eq('monthlyTotals: a currency with no accounts has an all-zero history, not borrowed figures',
+  sel.monthlyTotals(expenses, accounts, '2026-09', 2, 'INR', 'USD'), [0, 0]);
+{
+  const statuses = sel.buildAccountStatuses(accounts, expenses, incomes, transfers);
+  eq('balanceSheet: positive balances are assets', sel.balanceSheet(statuses, 'USD'), { assets: 403156, debt: 0 });
+  const card = { ...acct('cc','Card',0,2), type: 'credit_card', creditLimit: 100000, statementDay: null, paymentDueDay: null };
+  const withCard = sel.buildAccountStatuses([...accounts, card], [...expenses, exp('e9','2026-09-05',12000,'c2','cc')], incomes, transfers);
+  eq('balanceSheet: a card that is owed counts as debt, never subtracted from assets', sel.balanceSheet(withCard, 'USD'), { assets: 403156, debt: 12000 });
+  eq('balanceSheet: other currencies are excluded', sel.balanceSheet(withCard, 'INR'), { assets: 0, debt: 0 });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

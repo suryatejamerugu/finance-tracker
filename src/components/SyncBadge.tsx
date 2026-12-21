@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Cloud, CloudUpload, HardDrive } from 'lucide-react';
 import type { useSync } from '../hooks/useSync';
 import { Sheet } from './Sheet';
 
@@ -21,21 +22,37 @@ function ago(ts: number): string {
  * new Google account, since nothing here is tied to the account beyond
  * which Drive it backs up to.
  */
-export function SyncBadge({ sync }: { sync: ReturnType<typeof useSync> }) {
+export function SyncBadge({ sync, compact }: { sync: ReturnType<typeof useSync>; compact?: boolean }) {
   const [open, setOpen] = useState(false);
 
+  const pill =
+    'flex h-9 items-center gap-2 rounded-full border border-rule bg-raised/40 px-3.5 text-[12px] text-muted transition-colors hover:border-rule-strong hover:text-ink';
+  const iconBtn =
+    'relative flex h-10 w-10 items-center justify-center rounded-full border border-rule bg-raised/40 text-muted transition-colors hover:text-ink';
+
   if (!sync.configured) {
-    return <span className="max-w-[9.5rem] truncate text-[12px] text-faint sm:max-w-none">Saved on this device</span>;
+    return compact ? (
+      <span className={iconBtn} title="Saved on this device" aria-label="Saved on this device" role="img">
+        <HardDrive size={16} strokeWidth={1.8} />
+      </span>
+    ) : (
+      <span className={`${pill} pointer-events-none`}>
+        <span className="h-1.5 w-1.5 rounded-full bg-under shadow-[0_0_8px_var(--color-under)]" aria-hidden="true" />
+        Saved on this device
+      </span>
+    );
   }
 
   if (!sync.connected) {
-    return (
-      <button
-        type="button"
-        onClick={() => void sync.connect()}
-        title="Backs up to a private, hidden folder inside whichever Google account you sign in with — it can't see or touch anything else in that Drive."
-        className="max-w-[9.5rem] truncate rounded-lg border border-rule px-3 py-1 text-[12px] text-muted hover:border-brand hover:text-brand sm:max-w-none"
-      >
+    const title =
+      "Backs up to a private, hidden folder inside whichever Google account you sign in with — it can't see or touch anything else in that Drive.";
+    return compact ? (
+      <button type="button" onClick={() => void sync.connect()} title={title} aria-label="Back up to Drive" className={iconBtn}>
+        <CloudUpload size={16} strokeWidth={1.8} />
+      </button>
+    ) : (
+      <button type="button" onClick={() => void sync.connect()} title={title} className={pill}>
+        <CloudUpload size={14} strokeWidth={1.8} aria-hidden="true" />
         Back up to Drive
       </button>
     );
@@ -51,6 +68,12 @@ export function SyncBadge({ sync }: { sync: ReturnType<typeof useSync> }) {
         : sync.lastSync
           ? `Saved ${ago(sync.lastSync)}`
           : 'Connected';
+  const dot =
+    sync.state === 'error'
+      ? 'bg-over text-over'
+      : sync.state === 'syncing'
+        ? 'bg-brand-2 text-brand-2 animate-[pulse-ring_1.4s_ease-out_infinite]'
+        : 'bg-under text-under';
 
   return (
     <>
@@ -58,9 +81,15 @@ export function SyncBadge({ sync }: { sync: ReturnType<typeof useSync> }) {
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className={`block max-w-[9.5rem] truncate text-[12px] sm:max-w-none ${sync.state === 'error' ? 'text-over' : 'text-faint'} hover:text-muted`}
+        aria-label={compact ? `Backup: ${label}` : undefined}
+        className={compact ? iconBtn : `${pill} max-w-[15rem] ${sync.state === 'error' ? 'text-over' : ''}`}
       >
-        {label}
+        {compact ? <Cloud size={16} strokeWidth={1.8} /> : null}
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot} ${compact ? 'absolute right-2 top-2' : ''}`}
+          aria-hidden="true"
+        />
+        {!compact && <span className="truncate">{label}</span>}
       </button>
 
       {/*

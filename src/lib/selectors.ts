@@ -346,6 +346,43 @@ export function monthSummary(
   };
 }
 
+/**
+ * Per-month totals for the `months` months ending at `endMonth`, oldest
+ * first, scoped to one currency — the real history behind the dashboard's
+ * sparklines (nothing is interpolated or invented for empty months; they're
+ * simply 0).
+ */
+export function monthlyTotals<T extends { date: string; amount: Cents; deleted: boolean; accountId: string | null }>(
+  rows: T[],
+  accounts: Account[],
+  endMonth: ISOMonth,
+  months: number,
+  currency: string,
+  homeCurrency: string,
+): Cents[] {
+  const scoped = filterByCurrency(live(rows), accounts, currency, homeCurrency);
+  const out: Cents[] = [];
+  for (let i = months - 1; i >= 0; i--) out.push(sum(inMonth(scoped, shiftMonth(endMonth, -i)), (r) => r.amount));
+  return out;
+}
+
+/**
+ * What the accounts in one currency add up to, split by sign: positive
+ * balances are assets, negative balances (a credit card that's owed, an
+ * overdrawn account) are debt. Purely a regrouping of the existing Balance
+ * formula — no account is reinterpreted.
+ */
+export function balanceSheet(statuses: AccountStatus[], currency: string): { assets: Cents; debt: Cents } {
+  let assets = 0;
+  let debt = 0;
+  for (const s of statuses) {
+    if (s.account.deleted || s.account.currency !== currency) continue;
+    if (s.balance >= 0) assets += s.balance;
+    else debt += -s.balance;
+  }
+  return { assets, debt };
+}
+
 /* --------------------------------- Charts --------------------------------- */
 
 /**

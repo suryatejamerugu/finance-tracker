@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { Spring, SPRING, rubberBand } from '../lib/spring';
 
@@ -169,11 +170,14 @@ export function Sheet({
     }
   }
 
-  return (
+  // Portaled to <body>: a tilted card (transform) or any blurred ancestor
+  // becomes the containing block for `position: fixed`, which would pin a
+  // modal opened from inside that card to the card instead of the viewport.
+  return createPortal(
     <div
       ref={backdropRef}
-      className={`sheet-backdrop fixed inset-0 z-50 flex justify-center p-0 sm:items-center sm:p-4 ${
-        variant === 'sheet' ? 'items-end' : 'items-center'
+      className={`sheet-backdrop fixed inset-0 z-50 flex justify-center sm:items-center sm:p-4 ${
+        variant === 'sheet' ? 'items-end p-0' : 'items-center p-4'
       }`}
       onClick={requestClose}
     >
@@ -183,7 +187,7 @@ export function Sheet({
         aria-modal="true"
         aria-label={ariaLabel}
         onClick={(e) => e.stopPropagation()}
-        className={`glass-strong opacity-0 shadow-pop ${
+        className={`glass-strong relative opacity-0 ${
           variant === 'sheet' ? 'rounded-t-3xl sm:rounded-3xl' : 'rounded-3xl'
         } ${surfaceClassName}`}
       >
@@ -194,11 +198,16 @@ export function Sheet({
             onPointerMove={onGrabberPointerMove}
             onPointerUp={onGrabberPointerUp}
             onPointerCancel={onGrabberPointerUp}
-            className="mx-auto mt-2 h-1.5 w-10 shrink-0 cursor-grab touch-none rounded-full bg-rule/50 active:cursor-grabbing sm:hidden"
+            className="mx-auto mt-2 h-1.5 w-10 shrink-0 cursor-grab touch-none rounded-full bg-faint/40 active:cursor-grabbing sm:hidden"
           />
         )}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-12 top-0 h-px bg-gradient-to-r from-transparent via-[var(--rim-color)] to-transparent"
+        />
         {children(requestClose)}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

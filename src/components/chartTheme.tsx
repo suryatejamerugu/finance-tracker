@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { formatMoney, HIDDEN_AMOUNT } from '../lib/money';
 
-export const AXIS = { fontSize: 11, fill: 'var(--color-faint)' } as const;
+export const AXIS = { fontSize: 11, fill: 'var(--color-faint)', fontFamily: 'var(--font-sans)' } as const;
 
 /**
  * Shared hover/toggle state for a stacked chart's series, so the legend below
@@ -88,11 +88,17 @@ export function chartTooltip(currency: string, locale: string, hideBalances?: bo
       return formatMoney(n * 100, { currency, locale });
     },
     contentStyle: {
-      background: 'var(--color-raised)',
-      border: '1px solid var(--color-rule)',
-      borderRadius: 8,
+      background: 'var(--glass-sheet)',
+      border: '1px solid var(--glass-edge-hi)',
+      borderRadius: 14,
       fontSize: 12,
+      padding: '8px 12px',
+      backdropFilter: 'blur(18px) saturate(170%)',
+      WebkitBackdropFilter: 'blur(18px) saturate(170%)',
+      boxShadow: 'var(--shadow-pop)',
     },
-    labelStyle: { color: 'var(--color-muted)' },
+    itemStyle: { color: 'var(--color-ink)', padding: '1px 0' },
+    cursor: { fill: 'color-mix(in srgb, var(--color-accent) 10%, transparent)', stroke: 'var(--color-rule-strong)' },
+    labelStyle: { color: 'var(--color-faint)', marginBottom: 4, fontSize: 11 },
   };
 }

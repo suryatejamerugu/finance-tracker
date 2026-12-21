@@ -42,9 +42,9 @@ export function DemoDataBanner({
   }
 
   return (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-brand-soft px-4 py-3">
+    <div className="spatial edge-flow intro-rise mb-4 flex flex-wrap items-center justify-between gap-3 px-5 py-4">
       <div>
-        <p className="text-[13.5px] font-medium text-brand">New here?</p>
+        <p className="font-display text-[15px] font-semibold text-ink">New here? <span className="text-brand-gradient">Take it for a spin.</span></p>
         <p className="text-[12.5px] text-muted">
           Load a few months of sample expenses, income and transfers to see the budgets, charts
           and full history in action — delete them anytime from Full history.
@@ -55,14 +55,14 @@ export function DemoDataBanner({
           type="button"
           onClick={() => void load()}
           disabled={loading}
-          className="press rounded-lg bg-brand-gradient px-3 py-1.5 text-[13px] font-medium text-white shadow-card hover:shadow-card-hover disabled:opacity-60"
+          className="press rounded-full bg-brand-gradient px-4 py-2 text-[13px] font-medium text-on-cta disabled:opacity-60"
         >
           {loading ? 'Loading…' : 'Load sample data'}
         </button>
         <button
           type="button"
           onClick={dismiss}
-          className="rounded-lg border border-rule px-3 py-1.5 text-[13px] text-muted hover:border-brand hover:text-brand"
+          className="btn-glass rounded-full px-4 py-2 text-[13px]"
         >
           No thanks
         </button>

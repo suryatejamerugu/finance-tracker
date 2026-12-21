@@ -1,89 +1,75 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
 import {
   allocatedByAccount,
   availableCurrencies,
+  balanceSheet,
   buildAccountStatuses,
   buildCategoryStatuses,
   donutByCategory,
   goalAllocations,
   live,
+  monthlyTotals,
   monthSummary,
   upcomingBills,
 } from '../lib/selectors';
-import { currentMonth, formatBig, formatMoney, HIDDEN_AMOUNT, monthLabel, shiftMonth, todayISO } from '../lib/money';
-import { ADD_LABELS, AddModal, type AddKind, type EditingRow } from '../components/AddModal';
+import { currentMonth, shiftMonth, todayISO } from '../lib/money';
+import { scrollToSection, useCommandHandler, useScrollSpy, type SectionId } from '../lib/commands';
+import { AddModal, type AddKind, type EditingRow } from '../components/AddModal';
 import { CategoriesModal } from '../components/CategoriesModal';
 import { CategoryGallery } from '../components/CategoryGallery';
 import { RecentActivity } from '../components/RecentActivity';
-import { AccountsGallery, SpendDonut } from '../components/RightRail';
+import { SpendDonut } from '../components/SpendDonut';
+import { DigitalWallet } from '../components/DigitalWallet';
 import { SavingsGoals } from '../components/SavingsGoals';
 import { UpcomingBills } from '../components/UpcomingBills';
 import { LedgerView } from '../components/LedgerView';
 import { DemoDataBanner } from '../components/DemoDataBanner';
+import { OverviewHeader } from '../components/overview/OverviewHeader';
+import { AlertChip, BudgetTile, MetricTile, NetFlowHero, type Fmt } from '../components/overview/MetricTiles';
+import { FinancialOrbit, type OrbitDatum } from '../components/orbit/FinancialOrbit';
+import type { PageProps } from './registry';
 
-const ADD_ORDER: AddKind[] = ['expense', 'income', 'transfer', 'account'];
-/** The three everyday transaction actions, grouped apart from the two setup actions below. */
-const PRIMARY_ADD_COUNT = 3;
+const HISTORY_MONTHS = 6;
 
-type SummaryTone = 'ink' | 'under' | 'over' | 'faint';
-const TONE_CLASS: Record<SummaryTone, string> = {
-  ink: 'text-ink',
-  under: 'text-under',
-  over: 'text-over',
-  faint: 'text-faint',
-};
-
-/**
- * A short "vs last month" line — percentage only, never a dollar delta, so it
- * stays meaningful (and non-leaking) even while hide-balances is on, the same
- * way a budget's usage percentage already does.
- */
-function monthOverMonth(current: number, previous: number): string | undefined {
-  if (current === 0 && previous === 0) return undefined;
-  if (previous === 0) return 'none last month';
-  const pct = Math.round(((current - previous) / previous) * 100);
-  if (pct === 0) return 'same as last month';
-  return `${pct > 0 ? '↑' : '↓'} ${Math.abs(pct)}% vs last month`;
-}
-
-/** One HUD-style readout: a label, a big tabular number, and an optional second line. */
-function SummaryCard({
-  label,
-  value,
-  sublabel,
-  tone = 'ink',
+/** A bento grid cell: owns its span, its scroll anchor (`sec-…`) and its scroll-spy section. */
+function Cell({
+  id,
+  section,
+  index,
+  className = '',
+  children,
 }: {
-  label: string;
-  value: string;
-  sublabel?: string;
-  tone?: SummaryTone;
+  id?: SectionId;
+  section?: SectionId;
+  index: number;
+  className?: string;
+  children: ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-rule bg-raised px-3.5 py-3 shadow-card card-hover">
-      <div className="text-[10.5px] font-medium uppercase tracking-wide text-faint">{label}</div>
-      <div className={`num mt-1 text-[19px] font-semibold ${TONE_CLASS[tone]}`}>{value}</div>
-      {sublabel && <div className="mt-0.5 text-[11px] text-faint">{sublabel}</div>}
+    <div
+      id={id ? `sec-${id}` : undefined}
+      data-section={section ?? id}
+      className={`intro-rise min-w-0 scroll-mt-6 ${className}`}
+      style={{ ['--i' as string]: index }}
+    >
+      {children}
     </div>
   );
 }
 
 /**
- * Everything on one page, three columns, matching the Notion dashboard:
- * budget cards left, the three ledgers in the middle, donut and balances right.
- * On narrow screens the columns stack, ordered so the numbers you check most
- * often come first.
+ * The overview: an asymmetric bento grid ordered by what matters most —
+ * net cash flow as the hero, income and spending beside it, budget
+ * remaining under those, then the Financial Orbit and spending breakdown,
+ * activity and bills, budgets, and the wallet and goals. On phones it
+ * becomes one column (income and spending side by side) in the same order.
+ *
+ * All figures come from the same selectors as before; this page only
+ * composes them. The floating dock talks to it through lib/commands.ts.
  */
-export function Dashboard({
-  onChanged,
-  userLabel,
-  hideBalances,
-}: {
-  onChanged: () => void;
-  userLabel: string | null;
-  hideBalances: boolean;
-}) {
+export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const [month, setMonth] = useState(currentMonth());
   const [modal, setModal] = useState<{ kind: AddKind; editing?: EditingRow } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -91,19 +77,14 @@ export function Dashboard({
   const [dismissedOverspent, setDismissedOverspent] = useState<string | null>(null);
   const [dismissedUnbudgeted, setDismissedUnbudgeted] = useState<string | null>(null);
   const [currencyLens, setCurrencyLens] = useState(() => localStorage.getItem('ft.currencyLens') ?? '');
-  const budgetRef = useRef<HTMLDivElement>(null);
-  const activityRef = useRef<HTMLDivElement>(null);
-  const accountsRef = useRef<HTMLDivElement>(null);
-  const goalsRef = useRef<HTMLDivElement>(null);
-  const billsRef = useRef<HTMLDivElement>(null);
 
-  function scrollTo(ref: RefObject<HTMLDivElement | null>) {
-    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function reviewBudgets() {
-    budgetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+  useScrollSpy();
+  useCommandHandler((cmd) => {
+    if (cmd.type === 'add') setModal({ kind: cmd.kind });
+    else if (cmd.type === 'categories') setCategoriesOpen(true);
+    else if (cmd.type === 'history') setHistoryOpen(true);
+    else scrollToSection(cmd.id);
+  });
 
   function setLens(c: string) {
     setCurrencyLens(c);
@@ -145,7 +126,15 @@ export function Dashboard({
     };
   }, []);
 
-  if (!data) return <div className="p-6 text-muted">Loading…</div>;
+  if (!data) {
+    return (
+      <div className="mx-auto grid max-w-[1440px] grid-cols-2 gap-4 px-4 pt-6 sm:px-6 lg:grid-cols-12 lg:px-8" aria-busy="true" aria-label="Loading">
+        <div className="skeleton col-span-2 h-60 lg:col-span-6" />
+        <div className="skeleton h-40 lg:col-span-3" />
+        <div className="skeleton h-40 lg:col-span-3" />
+      </div>
+    );
+  }
 
   const { settings } = data;
   const { locale } = settings;
@@ -158,270 +147,114 @@ export function Dashboard({
   const currencies = availableCurrencies(data.accounts, settings.currency);
   const currency = currencies.includes(currencyLens) ? currencyLens : settings.currency;
 
-  const categoryStatuses = buildCategoryStatuses(
-    data.categories,
-    data.expenses,
-    data.accounts,
-    month,
-    currency,
-    settings.currency,
-  );
+  const categoryStatuses = buildCategoryStatuses(data.categories, data.expenses, data.accounts, month, currency, settings.currency);
   const accountStatuses = buildAccountStatuses(data.accounts, data.expenses, data.incomes, data.transfers);
-  const summary = monthSummary(
-    categoryStatuses,
-    data.expenses,
-    data.incomes,
-    data.accounts,
-    month,
-    currency,
-    settings.currency,
-  );
+  const summary = monthSummary(categoryStatuses, data.expenses, data.incomes, data.accounts, month, currency, settings.currency);
   const slices = donutByCategory(data.categories, data.expenses, data.accounts, month, currency, settings.currency);
 
   const isEmpty = data.expenses.length === 0 && data.incomes.length === 0 && data.transfers.length === 0;
   const allocations = goalAllocations(liveSavingsGoals, accountStatuses);
   const goalsByAccount = allocatedByAccount(liveSavingsGoals, allocations);
 
-  const NAV_ITEMS: Array<{ label: string; action: () => void } | { label: string; href: string }> = [
-    { label: 'Overview', action: () => window.scrollTo({ top: 0, behavior: 'smooth' }) },
-    { label: 'Budget', action: () => scrollTo(budgetRef) },
-    { label: 'Transactions', action: () => scrollTo(activityRef) },
-    { label: 'Bills', action: () => scrollTo(billsRef) },
-    { label: 'Reports', href: '/reports' },
-    { label: 'Accounts', action: () => scrollTo(accountsRef) },
-    { label: 'Goals', action: () => scrollTo(goalsRef) },
+  // Real history for the sparklines — the six months ending at the one being viewed.
+  const incomeHistory = monthlyTotals(data.incomes, data.accounts, month, HISTORY_MONTHS, currency, settings.currency);
+  const spendHistory = monthlyTotals(data.expenses, data.accounts, month, HISTORY_MONTHS, currency, settings.currency);
+  const netHistory = incomeHistory.map((v, i) => v - spendHistory[i]);
+
+  const sheet = balanceSheet(accountStatuses, currency);
+  const savedTowardGoals = liveSavingsGoals
+    .filter((g) => g.currency === currency)
+    .reduce((t, g) => t + (g.accountId ? (allocations.get(g.id) ?? 0) : g.savedAmount), 0);
+  const orbitData: OrbitDatum[] = [
+    { key: 'income', label: 'Income', value: summary.income, section: 'activity', caption: 'this month' },
+    { key: 'spending', label: 'Spending', value: summary.spent, section: 'budget', caption: 'this month' },
+    { key: 'savings', label: 'Savings', value: savedTowardGoals, section: 'goals', caption: 'toward goals' },
+    { key: 'accounts', label: 'Accounts', value: sheet.assets, section: 'wallet', caption: 'in accounts' },
+    { key: 'debt', label: 'Debt', value: sheet.debt, section: 'wallet', caption: 'owed' },
   ];
 
+  const fmt: Fmt = { currency, locale, hidden: hideBalances };
+  const reviewBudgets = () => scrollToSection('budget');
+  const overspentKey = `${month}:${summary.overspent}`;
+  const unbudgetedKey = `${month}:${summary.unbudgeted}`;
+
   return (
-    <div className="px-4 pb-16 sm:px-6">
-      {/* The header's own brand mark is a logo, not a page heading, so the
-          page had no level-one heading at all — this one is visually
-          hidden since the summary cards right below it already make
-          "you're looking at your dashboard" obvious at a glance. */}
-      <h1 className="sr-only">Dashboard</h1>
-      {/* A slim, always-available way to jump to a section instead of scrolling
-          to find it — the app is one page, so this isn't a router, just
-          anchors into the page's own sections. */}
-      <nav aria-label="Dashboard sections" className="-mx-1 flex flex-wrap items-center gap-x-0.5 gap-y-1 border-b border-rule py-2">
-        {NAV_ITEMS.map((item) =>
-          'href' in item ? (
-            <a
-              key={item.label}
-              href={item.href}
-              className="rounded-md px-2.5 py-1 text-[12.5px] text-faint no-underline transition-colors hover:bg-brand-soft hover:text-brand"
-            >
-              {item.label}
-            </a>
-          ) : (
-            <button
-              key={item.label}
-              type="button"
-              onClick={item.action}
-              className="rounded-md px-2.5 py-1 text-[12.5px] text-faint transition-colors hover:bg-brand-soft hover:text-brand"
-            >
-              {item.label}
-            </button>
-          ),
-        )}
-      </nav>
+    <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
+      <OverviewHeader
+        month={month}
+        onShiftMonth={(d) => setMonth((m) => shiftMonth(m, d))}
+        locale={locale}
+        currencies={currencies}
+        currency={currency}
+        onCurrency={setLens}
+        onAdd={(kind) => setModal({ kind })}
+        onCategories={() => setCategoriesOpen(true)}
+        onHistory={() => setHistoryOpen(true)}
+      />
 
       {isEmpty && (
-        <div className="pt-4">
-          <DemoDataBanner
+        <DemoDataBanner categories={liveCategories} accounts={liveAccounts} incomeCategories={liveIncomeCategories} onChanged={onChanged} />
+      )}
+
+      {(summary.overspent > 0 && dismissedOverspent !== overspentKey) || (summary.unbudgeted > 0 && dismissedUnbudgeted !== unbudgetedKey) ? (
+        <div className="mb-4 grid gap-2 lg:grid-cols-2">
+          {summary.overspent > 0 && dismissedOverspent !== overspentKey && (
+            <AlertChip tone="over" onAction={reviewBudgets} actionLabel="Review budgets" onDismiss={() => setDismissedOverspent(overspentKey)}>
+              {summary.overspent} {summary.overspent === 1 ? 'category is' : 'categories are'} over budget this month.
+            </AlertChip>
+          )}
+          {summary.unbudgeted > 0 && dismissedUnbudgeted !== unbudgetedKey && (
+            <AlertChip tone="amber" onAction={reviewBudgets} actionLabel="Review budgets" onDismiss={() => setDismissedUnbudgeted(unbudgetedKey)}>
+              {summary.unbudgeted} {summary.unbudgeted === 1 ? 'category has' : 'categories have'} spending but no budget set.
+            </AlertChip>
+          )}
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-6 lg:grid-cols-12">
+        <NetFlowHero summary={summary} netHistory={netHistory} month={month} fmt={fmt} className="col-span-2 md:col-span-6 lg:col-span-6 lg:row-span-2" />
+        <MetricTile kind="income" value={summary.income} previous={summary.incomePrev} history={incomeHistory} fmt={fmt} index={1} className="col-span-1 md:col-span-3 lg:col-span-3" />
+        <MetricTile kind="spending" value={summary.spent} previous={summary.spentPrev} history={spendHistory} fmt={fmt} index={2} className="col-span-1 md:col-span-3 lg:col-span-3" />
+        <BudgetTile summary={summary} month={month} fmt={fmt} onReview={reviewBudgets} className="col-span-2 md:col-span-6 lg:col-span-6" />
+
+        <Cell section="overview" index={4} className="col-span-2 md:col-span-6 lg:col-span-7">
+          <FinancialOrbit data={orbitData} fmt={fmt} onNavigate={scrollToSection} />
+        </Cell>
+        <Cell section="overview" index={5} className="col-span-2 md:col-span-6 lg:col-span-5">
+          <SpendDonut slices={slices} total={summary.spent} currency={currency} settings={settings} hideBalances={hideBalances} />
+        </Cell>
+
+        <Cell id="activity" index={6} className="col-span-2 md:col-span-6 lg:col-span-7">
+          <RecentActivity
+            expenses={data.expenses}
+            incomes={data.incomes}
+            transfers={data.transfers}
             categories={liveCategories}
             accounts={liveAccounts}
             incomeCategories={liveIncomeCategories}
+            currency={currency}
+            homeCurrency={settings.currency}
+            settings={settings}
             onChanged={onChanged}
+            onEdit={(kind, row) => setModal({ kind, editing: row })}
+            onViewAll={() => setHistoryOpen(true)}
+            hideBalances={hideBalances}
           />
-        </div>
-      )}
+        </Cell>
+        <Cell id="bills" index={7} className="col-span-2 md:col-span-6 lg:col-span-5">
+          <UpcomingBills
+            bills={bills}
+            categories={liveCategories}
+            accounts={liveAccounts}
+            incomeCategories={liveIncomeCategories}
+            settings={settings}
+            onChanged={onChanged}
+            compact
+            hideBalances={hideBalances}
+          />
+        </Cell>
 
-      {/* Month bar and currency lens */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setMonth(shiftMonth(month, -1))}
-            aria-label="Previous month"
-            className="px-2.5 py-1 text-muted hover:text-ink"
-          >
-            ‹
-          </button>
-          <span className="min-w-[8.5rem] text-center text-[14px]">{monthLabel(month, locale)}</span>
-          <button
-            type="button"
-            onClick={() => setMonth(shiftMonth(month, 1))}
-            aria-label="Next month"
-            className="px-2.5 py-1 text-muted hover:text-ink"
-          >
-            ›
-          </button>
-        </div>
-
-        {currencies.length > 1 && (
-          <div className="flex gap-1 rounded-lg border border-rule p-0.5">
-            {currencies.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setLens(c)}
-                aria-current={currency === c ? 'true' : undefined}
-                className={`rounded-md px-2 py-1 text-[12.5px] ${
-                  currency === c ? 'bg-brand text-paper' : 'text-faint hover:text-muted'
-                }`}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* This month's headline numbers, as a HUD-style readout row. */}
-      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <SummaryCard
-          label="Income"
-          value={hideBalances ? HIDDEN_AMOUNT : formatBig(summary.income, currency, locale)}
-          sublabel={monthOverMonth(summary.income, summary.incomePrev)}
-          tone="under"
-        />
-        <SummaryCard
-          label="Spending"
-          value={hideBalances ? HIDDEN_AMOUNT : formatBig(summary.spent, currency, locale)}
-          sublabel={monthOverMonth(summary.spent, summary.spentPrev)}
-        />
-        <SummaryCard
-          label="Net cash flow"
-          value={hideBalances ? HIDDEN_AMOUNT : formatMoney(summary.net, { currency, locale, signed: true })}
-          tone={summary.net < 0 ? 'over' : 'under'}
-        />
-        <SummaryCard
-          label="Budget status"
-          value={
-            summary.budgeted === 0
-              ? 'No budget set'
-              : hideBalances
-                ? HIDDEN_AMOUNT
-                : formatBig(Math.abs(summary.left), currency, locale)
-          }
-          sublabel={summary.budgeted > 0 ? (summary.left < 0 ? 'over budget' : 'left to spend') : undefined}
-          tone={summary.budgeted === 0 ? 'faint' : summary.left < 0 ? 'over' : 'ink'}
-        />
-      </div>
-
-      {/* Add expense stays the one unmissable action; income/transfer sit right
-          beside it since they're used almost as often. Category/account are
-          one-time setup, so they're visually set apart rather than hidden. */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {ADD_ORDER.slice(0, PRIMARY_ADD_COUNT).map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            onClick={() => setModal({ kind })}
-            className={`press rounded-lg px-3 py-1.5 text-[13px] ${
-              kind === 'expense'
-                ? 'bg-brand-gradient text-white shadow-card hover:shadow-card-hover'
-                : 'border border-rule text-muted hover:border-brand hover:text-brand'
-            }`}
-          >
-            {ADD_LABELS[kind]}
-          </button>
-        ))}
-        <span className="mx-1 h-5 w-px bg-rule" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={() => setCategoriesOpen(true)}
-          className="press rounded-lg border border-rule px-3 py-1.5 text-[13px] text-muted hover:border-brand hover:text-brand"
-        >
-          New category
-        </button>
-        {ADD_ORDER.slice(PRIMARY_ADD_COUNT).map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            onClick={() => setModal({ kind })}
-            className="press rounded-lg border border-rule px-3 py-1.5 text-[13px] text-muted hover:border-brand hover:text-brand"
-          >
-            {ADD_LABELS[kind]}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setHistoryOpen(true)}
-          className="press sm:ml-auto rounded-lg border border-rule px-3 py-1.5 text-[13px] text-muted hover:border-brand hover:text-brand"
-        >
-          Full history
-        </button>
-      </div>
-
-      {/*
-        Overspending and "no budget set" mean different things and don't
-        deserve the same alarm: overspending is a real notice (red), a
-        missing budget is just a gap to fill in when you get to it (amber).
-        Each clears on its own rather than one dismiss hiding both.
-      */}
-      <div className={summary.overspent > 0 || summary.unbudgeted > 0 ? 'mb-5 space-y-2.5' : ''}>
-      {(() => {
-        if (summary.overspent === 0) return null;
-        const key = `${month}:${summary.overspent}`;
-        if (dismissedOverspent === key) return null;
-        return (
-          <p className="flex items-start justify-between gap-3 rounded-lg border border-rule bg-over-soft px-3 py-2 text-[13px] text-over">
-            <span>
-              {summary.overspent} {summary.overspent === 1 ? 'category is' : 'categories are'} over budget this
-              month.
-            </span>
-            <span className="flex shrink-0 items-center gap-3">
-              <button type="button" onClick={reviewBudgets} className="p-1 -m-1 font-medium underline-offset-2 hover:underline">
-                Review budgets
-              </button>
-              <button
-                type="button"
-                onClick={() => setDismissedOverspent(key)}
-                aria-label="Dismiss"
-                className="p-2 -m-2 text-[14px] leading-none hover:text-ink"
-              >
-                ×
-              </button>
-            </span>
-          </p>
-        );
-      })()}
-      {(() => {
-        if (summary.unbudgeted === 0) return null;
-        const key = `${month}:${summary.unbudgeted}`;
-        if (dismissedUnbudgeted === key) return null;
-        return (
-          <p className="flex items-start justify-between gap-3 rounded-lg border border-rule bg-amber-soft px-3 py-2 text-[13px] text-amber">
-            <span>
-              {summary.unbudgeted} {summary.unbudgeted === 1 ? 'category has' : 'categories have'} spending but no
-              budget set.
-            </span>
-            <span className="flex shrink-0 items-center gap-3">
-              <button type="button" onClick={reviewBudgets} className="p-1 -m-1 font-medium underline-offset-2 hover:underline">
-                Review budgets
-              </button>
-              <button
-                type="button"
-                onClick={() => setDismissedUnbudgeted(key)}
-                aria-label="Dismiss"
-                className="p-2 -m-2 text-[14px] leading-none hover:text-ink"
-              >
-                ×
-              </button>
-            </span>
-          </p>
-        );
-      })()}
-      </div>
-
-      {/* 21 / 54 / 25 on desktop, matching the Notion column ratios */}
-      {/* minmax(0, Nfr) rather than plain Nfr — a plain fr track won't shrink
-          below its content's natural width, which at in-between widths like
-          1024px was blowing the third column (and the whole grid) past the
-          viewport instead of letting its own text/legend truncate. */}
-      <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-[minmax(0,21fr)_minmax(0,54fr)_minmax(0,25fr)]">
-        <div ref={budgetRef} className="order-2 min-w-0 lg:order-1 scroll-mt-4">
+        <Cell id="budget" index={8} className="col-span-2 md:col-span-6 lg:col-span-12">
           <CategoryGallery
             statuses={categoryStatuses}
             currency={currency}
@@ -430,49 +263,10 @@ export function Dashboard({
             onChanged={onChanged}
             hideBalances={hideBalances}
           />
-        </div>
+        </Cell>
 
-        <div className="order-3 min-w-0 lg:order-2">
-          <div ref={activityRef} className="scroll-mt-4">
-            <RecentActivity
-              expenses={data.expenses}
-              incomes={data.incomes}
-              transfers={data.transfers}
-              categories={liveCategories}
-              accounts={liveAccounts}
-              incomeCategories={liveIncomeCategories}
-              currency={currency}
-              homeCurrency={settings.currency}
-              settings={settings}
-              onChanged={onChanged}
-              onEdit={(kind, row) => setModal({ kind, editing: row })}
-              onViewAll={() => setHistoryOpen(true)}
-              hideBalances={hideBalances}
-            />
-          </div>
-          <div ref={billsRef} className="scroll-mt-4">
-            <UpcomingBills
-              bills={bills}
-              categories={liveCategories}
-              accounts={liveAccounts}
-              incomeCategories={liveIncomeCategories}
-              settings={settings}
-              onChanged={onChanged}
-              compact
-              hideBalances={hideBalances}
-            />
-          </div>
-        </div>
-
-        <div ref={accountsRef} className="order-1 min-w-0 lg:order-3 scroll-mt-4">
-          <SpendDonut
-            slices={slices}
-            total={summary.spent}
-            currency={currency}
-            settings={settings}
-            hideBalances={hideBalances}
-          />
-          <AccountsGallery
+        <Cell id="wallet" index={9} className="col-span-2 md:col-span-6 lg:col-span-7">
+          <DigitalWallet
             statuses={accountStatuses}
             expenses={data.expenses}
             incomes={data.incomes}
@@ -482,19 +276,19 @@ export function Dashboard({
             onChanged={onChanged}
             hideBalances={hideBalances}
           />
-          <div ref={goalsRef} className="scroll-mt-4">
-            <SavingsGoals
-              goals={liveSavingsGoals}
-              settings={settings}
-              defaultCurrency={currency}
-              accounts={liveAccounts}
-              allocations={allocations}
-              onChanged={onChanged}
-              compact
-              hideBalances={hideBalances}
-            />
-          </div>
-        </div>
+        </Cell>
+        <Cell id="goals" index={10} className="col-span-2 md:col-span-6 lg:col-span-5">
+          <SavingsGoals
+            goals={liveSavingsGoals}
+            settings={settings}
+            defaultCurrency={currency}
+            accounts={liveAccounts}
+            allocations={allocations}
+            onChanged={onChanged}
+            compact
+            hideBalances={hideBalances}
+          />
+        </Cell>
       </div>
 
       {modal && (
@@ -541,7 +335,6 @@ export function Dashboard({
           hideBalances={hideBalances}
         />
       )}
-
     </div>
   );
 }

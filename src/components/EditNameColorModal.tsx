@@ -324,7 +324,7 @@ export function EditNameColorModal({
           type="button"
           onClick={() => void save()}
           disabled={!name.trim() || saving}
-          className="press mt-5 w-full rounded-lg bg-brand-gradient py-3 text-[15px] font-medium text-white shadow-card hover:shadow-card-hover disabled:opacity-50"
+          className="press mt-5 w-full rounded-full bg-brand-gradient py-3 text-[15px] font-medium text-on-cta shadow-card hover:shadow-card-hover disabled:opacity-50"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>

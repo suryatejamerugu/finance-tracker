@@ -11,7 +11,8 @@ import type { Account, Category, Expense, Settings } from '../types';
 import { HIDDEN_AMOUNT, shortDate, shortMonthLabel, todayISO } from '../lib/money';
 import { filterByCurrency, live, REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
 import { resolveDistinctColors } from '../lib/colors';
-import { EmptyRow } from './Panel';
+import { BarChart3 } from 'lucide-react';
+import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
 import { AXIS, chartTooltip, InteractiveLegend, useSeriesInteraction } from './chartTheme';
 
 /**
@@ -53,15 +54,16 @@ export function SpendingTrend({
   const colorOf = new Map(resolved.map((r) => [r.name, r.color]));
   const color = (name: string) => colorOf.get(name) ?? '#9A9DA3';
   const { hidden, active, setActive, toggle } = chartSeries;
+  const visibleSeries = series.filter((name) => !hidden.has(name));
 
   return (
-    <section className="mb-7">
-      <h2 className="mb-2 text-[15px] font-medium">Spending trend</h2>
-      <div className="rounded-xl border border-rule bg-raised shadow-card card-hover">
+    <SpatialCard aria-labelledby="spend-trend-title" className="mb-5 p-5 sm:p-6">
+      <CardHeader id="spend-trend-title" eyebrow="By category" title="Spending trend" />
+      <div>
         {series.length === 0 ? (
-          <EmptyRow>No expenses in the selected {rangeLabel}.</EmptyRow>
+          <EmptyState icon={<BarChart3 size={18} />}>No expenses in the selected {rangeLabel}.</EmptyState>
         ) : (
-          <div className="p-3">
+          <div className="mt-4" key={`${range}-${currency}`}>
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
                 <CartesianGrid stroke="var(--color-rule)" vertical={false} />
@@ -80,13 +82,14 @@ export function SpendingTrend({
                   tickFormatter={hideBalances ? () => HIDDEN_AMOUNT : undefined}
                 />
                 <Tooltip {...chartTooltip(currency, locale, hideBalances)} />
-                {series
-                  .filter((name) => !hidden.has(name))
-                  .map((name) => (
+                {visibleSeries.map((name, i) => (
                     <Bar
                       key={name}
                       dataKey={name}
                       stackId="expenses"
+                      radius={i === visibleSeries.length - 1 ? [6, 6, 0, 0] : 0}
+                      maxBarSize={34}
+                      animationDuration={900}
                       fill={color(name)}
                       fillOpacity={active === null || active === name ? 1 : 0.3}
                       onMouseEnter={() => setActive(name)}
@@ -107,6 +110,6 @@ export function SpendingTrend({
           </div>
         )}
       </div>
-    </section>
+    </SpatialCard>
   );
 }

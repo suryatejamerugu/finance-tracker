@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, Pencil, ReceiptText, Trash2 } from 'lucide-react';
 import type { Account, Category, Expense, Income, IncomeCategory, Settings, Transfer } from '../types';
 import { buildLedger, type LedgerEntry, type LedgerEntryType } from '../lib/ledger';
 import { dayLabel, formatMoney, HIDDEN_AMOUNT } from '../lib/money';
 import { softDelete } from '../lib/store';
-import { IconBadge } from '../lib/icons';
-import { EmptyRow } from './Panel';
-import { EditIcon } from './icons';
+import { presenceClass, usePresence } from '../hooks/usePresence';
+import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
+import { SegmentedControl } from './ui/SegmentedControl';
 import type { AddKind, EditingRow } from './AddModal';
 
 const TABS = ['All', 'Expenses', 'Income', 'Transfers'] as const;
@@ -22,23 +23,22 @@ const TYPE_TABLE: Record<LedgerEntryType, 'expenses' | 'incomes' | 'transfers'> 
   transfer: 'transfers',
 };
 const TYPE_LABEL: Record<LedgerEntryType, string> = { expense: 'Expense', income: 'Income', transfer: 'Transfer' };
-const TYPE_BADGE: Record<LedgerEntryType, string> = {
-  expense: 'bg-over-soft text-over',
-  income: 'bg-under-soft text-under',
-  transfer: 'bg-brand-soft text-brand',
+const TYPE_STYLE: Record<LedgerEntryType, { badge: string; icon: typeof ArrowUpRight; amount: string }> = {
+  expense: { badge: 'bg-over text-paper', icon: ArrowUpRight, amount: 'text-ink' },
+  income: { badge: 'bg-under text-paper', icon: ArrowDownLeft, amount: 'text-under' },
+  transfer: { badge: 'bg-brand-2 text-paper', icon: ArrowLeftRight, amount: 'text-brand-2' },
 };
 
 const COUNT = 14;
 
 /**
- * One chronological, filterable feed instead of three separate stacked
- * lists (Expenses, then Incomes, then Transfers) each scrolling the page
- * further down. buildLedger() already merges all three into one shape with
- * the right icon/color per row, so this is mostly a type filter + a shared
- * row renderer on top of it. "View all" hands off to Full History, which
- * already covers everything the old Weekly/Monthly tabs did and more
- * (search, date range, export) — so that browsing capability moved there
- * rather than being duplicated here.
+ * One chronological, filterable feed across expenses, income and transfers.
+ * Rows rise in on first paint and on filter change, a newly logged entry
+ * rises in where it lands, and a deleted one slides out instead of
+ * vanishing. Tapping a row expands its details — full date, category or
+ * source, account(s), note — with Edit and Delete right there, the same on
+ * touch and mouse. "View all" hands off to Full history (search, ranges,
+ * export).
  */
 export function RecentActivity({
   expenses,
@@ -71,6 +71,7 @@ export function RecentActivity({
   hideBalances?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>('All');
+  const [open, setOpen] = useState<string | null>(null);
   const { locale } = settings;
 
   const all = buildLedger(expenses, incomes, transfers, categories, accounts, incomeCategories, homeCurrency).filter(
@@ -78,6 +79,7 @@ export function RecentActivity({
   );
   const wantType = TAB_TYPE[tab];
   const rows = (wantType ? all.filter((e) => e.type === wantType) : all).slice(0, COUNT);
+  const presence = usePresence(rows, (e) => `${e.type}-${e.id}`, `${tab}|${currency}`);
 
   function rawRow(entry: LedgerEntry): EditingRow | undefined {
     if (entry.type === 'expense') return expenses.find((e) => e.id === entry.id);
@@ -97,84 +99,115 @@ export function RecentActivity({
   }
 
   return (
-    <section className="mb-5">
-      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="text-[15px] font-medium">Recent activity</h2>
-        <div className="flex overflow-hidden rounded-lg border border-rule">
-          {TABS.map((t, i) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              aria-current={tab === t ? 'true' : undefined}
-              className={`px-2.5 py-1 text-[12px] font-medium transition-colors ${i > 0 ? 'border-l border-rule' : ''} ${
-                tab === t ? 'bg-brand text-paper' : 'bg-raised text-faint hover:text-muted'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={onViewAll}
-          className="ml-auto py-1 -my-1 text-[12.5px] text-muted hover:text-brand"
-        >
-          View all transactions
-        </button>
+    <SpatialCard aria-labelledby="activity-title" className="flex h-full flex-col p-5 sm:p-6">
+      <CardHeader
+        id="activity-title"
+        eyebrow="Transactions"
+        title="Recent activity"
+        action={
+          <button type="button" onClick={onViewAll} className="btn-glass rounded-full px-3.5 py-1.5 text-[12px]">
+            View all transactions
+          </button>
+        }
+      />
+      <div className="mt-4 overflow-x-auto pb-1">
+        <SegmentedControl ariaLabel="Filter activity" size="xs" options={TABS.map((t) => ({ value: t, label: t }))} value={tab} onChange={setTab} />
       </div>
 
-      <div className="rounded-xl border border-rule bg-raised shadow-card card-hover">
-        {rows.length === 0 ? (
-          <EmptyRow>
-            {tab === 'All' ? 'Nothing logged yet. Use New expense above.' : `No ${tab.toLowerCase()} logged yet.`}
-          </EmptyRow>
-        ) : (
-          <div className="max-h-[360px] divide-y divide-rule overflow-y-auto">
-            {rows.map((e) => (
-              <div key={`${e.type}-${e.id}`} className="group flex items-center gap-3 px-4 py-2.5">
-                <IconBadge icon={e.icon} color={e.color} size={26} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[13.5px]">{e.name}</span>
-                    {tab === 'All' && (
-                      <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${TYPE_BADGE[e.type]}`}>
-                        {TYPE_LABEL[e.type]}
-                      </span>
-                    )}
-                  </div>
-                  <div className="truncate text-[12px] text-faint">
-                    {[dayLabel(e.date, locale), e.detail, e.account].filter(Boolean).join(' · ')}
+      {rows.length === 0 && presence.length === 0 ? (
+        <EmptyState icon={<ReceiptText size={18} />}>
+          {tab === 'All' ? 'Nothing logged yet — the + in the dock adds your first expense.' : `No ${tab.toLowerCase()} logged in ${currency} yet.`}
+        </EmptyState>
+      ) : (
+        <ul className="-mx-2 mt-3 max-h-[440px] flex-1 overflow-y-auto pr-1" aria-label="Recent transactions">
+          {presence.map(({ item: e, key, state, index }) => {
+            const style = TYPE_STYLE[e.type];
+            const expanded = open === key && state !== 'exit';
+            const amount = hideBalances ? HIDDEN_AMOUNT : formatMoney(e.amount, { currency: e.currency, locale, signed: true });
+            const meta = [dayLabel(e.date, locale), e.detail].filter(Boolean).join(' · ');
+            return (
+              <li
+                key={key}
+                className={`${presenceClass(state)} rounded-2xl transition-colors duration-200 ${expanded ? 'bg-raised/60' : 'hover:bg-raised/35'}`}
+                style={{ ['--i' as string]: state === 'initial' ? index : 0 }}
+              >
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => setOpen(expanded ? null : key)}
+                  className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left"
+                >
+                  <span className="relative shrink-0" aria-hidden="true">
+                    <span
+                      className="flex h-10 w-10 items-center justify-center rounded-[14px] border border-rule"
+                      style={{ background: `color-mix(in srgb, ${e.color} 18%, transparent)`, color: e.color }}
+                    >
+                      <e.icon size={18} strokeWidth={1.9} />
+                    </span>
+                    <span className={`absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full ring-2 ring-[var(--color-raised)] ${style.badge}`}>
+                      <style.icon size={10} strokeWidth={3} />
+                    </span>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium text-ink">{e.name}</span>
+                    <span className="block truncate text-[12px] text-faint">{meta}</span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className={`num block text-[14px] font-semibold ${style.amount}`}>{amount}</span>
+                    <span className="block text-[10.5px] text-faint">{TYPE_LABEL[e.type]}</span>
+                  </span>
+                  <ChevronDown
+                    size={15}
+                    aria-hidden="true"
+                    className={`shrink-0 text-faint transition-transform duration-300 ${expanded ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {/* Grid-rows 0fr→1fr: a smooth height animation without measuring anything. */}
+                <div className={`grid transition-[grid-template-rows] duration-300 ease-[var(--ease-out-expo)] ${expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+                  <div className="overflow-hidden">
+                    <div className="mx-2 mb-2.5 grid gap-x-6 gap-y-2 border-t border-rule px-1 pt-3 text-[12.5px] sm:grid-cols-2">
+                      <Detail label="Date" value={dayLabel(e.date, locale)} />
+                      <Detail label={e.type === 'income' ? 'Source' : e.type === 'expense' ? 'Category' : 'Type'} value={e.detail ?? (e.type === 'transfer' ? 'Transfer' : 'Uncategorised')} />
+                      <Detail label={e.type === 'transfer' ? 'From → to' : 'Account'} value={e.account ?? 'No account'} />
+                      {e.note && <Detail label="Note" value={e.note} />}
+                      <div className="flex gap-2 pt-1 sm:col-span-2">
+                        <button
+                          type="button"
+                          tabIndex={expanded ? 0 : -1}
+                          onClick={() => edit(e)}
+                          aria-label={`Edit ${e.name}`}
+                          className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]"
+                        >
+                          <Pencil size={13} aria-hidden="true" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          tabIndex={expanded ? 0 : -1}
+                          onClick={() => void remove(e)}
+                          aria-label={`Delete ${e.name}`}
+                          className="press inline-flex items-center gap-1.5 rounded-full border border-over/30 bg-over-soft px-3.5 py-1.5 text-[12px] text-over transition-colors hover:border-over/60"
+                        >
+                          <Trash2 size={13} aria-hidden="true" /> Delete
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <span
-                  className={`num shrink-0 text-[14px] ${
-                    e.amount < 0 ? 'text-over' : e.type === 'income' ? 'text-under' : ''
-                  }`}
-                >
-                  {hideBalances ? HIDDEN_AMOUNT : formatMoney(e.amount, { currency: e.currency, locale, signed: true })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => edit(e)}
-                  aria-label={`Edit ${e.name}`}
-                  className="reveal shrink-0 p-2 -m-2 text-faint hover:text-brand"
-                >
-                  <EditIcon />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void remove(e)}
-                  aria-label={`Delete ${e.name}`}
-                  className="reveal shrink-0 p-2 -m-2 text-[14px] text-faint hover:text-over"
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </SpatialCard>
+  );
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[10.5px] uppercase tracking-[0.12em] text-faint">{label}</div>
+      <div className="truncate text-muted">{value}</div>
+    </div>
   );
 }

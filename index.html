@@ -5,8 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Finance Tracker</title>
     <meta name="description" content="A private budget tracker. Your numbers stay in your own Google Drive." />
-    <meta name="theme-color" content="#f5f0e6" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#10121b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#070910" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -16,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
     <!--
@@ -27,15 +26,36 @@
       feature never has their browser contact a Google domain at all.
     -->
     <script>
-      // Set before paint so switching themes never flashes the wrong one.
+      // Applied before first paint — mirrors src/lib/prefs.ts so a reload
+      // never flashes the wrong theme or plays motion a user turned off.
       (function () {
+        var root = document.documentElement;
         try {
-          var stored = localStorage.getItem('ft.theme');
-          var theme = stored === 'light' || stored === 'dark'
-            ? stored
-            : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-          document.documentElement.setAttribute('data-theme', theme);
-        } catch (e) {}
+          var t = localStorage.getItem('ft.visualTheme');
+          if (t !== 'midnight' && t !== 'pearl' && t !== 'emerald') {
+            var legacy = localStorage.getItem('ft.theme');
+            t = legacy === 'light' ? 'pearl' : 'midnight';
+          }
+          var m = localStorage.getItem('ft.motion');
+          if (m !== 'immersive' && m !== 'balanced' && m !== 'minimal') m = 'immersive';
+          if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) m = 'minimal';
+          var paused = localStorage.getItem('ft.ambientPaused') === '1';
+          root.setAttribute('data-theme', t);
+          root.setAttribute('data-motion', m);
+          root.setAttribute('data-ambient', paused || m !== 'immersive' ? 'off' : 'on');
+          var colors = { midnight: '#070910', pearl: '#F1F5F9', emerald: '#071510' };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', colors[t]);
+          // The cinematic entrance plays once per browsing session, never on
+          // every reload or navigation, and never when motion is minimal.
+          if (m !== 'minimal' && !sessionStorage.getItem('ft.introPlayed')) {
+            root.setAttribute('data-intro', 'play');
+            sessionStorage.setItem('ft.introPlayed', '1');
+          }
+        } catch (e) {
+          root.setAttribute('data-theme', 'midnight');
+          root.setAttribute('data-motion', 'balanced');
+        }
       })();
     </script>
   </head>

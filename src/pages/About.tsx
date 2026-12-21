@@ -1,7 +1,7 @@
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="mb-6 rounded-xl border border-rule bg-raised p-5 shadow-card card-hover">
-      <h2 className="mb-2 text-[15px] font-medium">{title}</h2>
+    <section className="spatial intro-rise mb-4 p-5 sm:p-6">
+      <h2 className="mb-2.5 text-[17px] font-semibold text-ink">{title}</h2>
       <div className="space-y-2.5 text-[13.5px] leading-relaxed text-muted">{children}</div>
     </section>
   );
@@ -9,7 +9,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded border border-rule bg-paper px-1.5 py-0.5 text-[12px] font-medium text-ink">
+    <span className="rounded-md border border-rule-strong bg-raised/60 px-1.5 py-0.5 text-[12px] font-medium text-ink">
       {children}
     </span>
   );
@@ -22,14 +22,15 @@ function Steps({ children }: { children: React.ReactNode }) {
 /**
  * A note from the developer, not API docs — organized around the things
  * you're actually trying to do, in roughly the order you'd do them. Same
- * shell as the dashboard (App.tsx swaps this in for Dashboard by path), so
- * it inherits the same header, footer, and light/dark theme automatically.
+ * shell as the dashboard, so it inherits the same top bar, dock, footer and
+ * theme automatically.
  */
 export function About() {
   return (
-    <div className="mx-auto max-w-[820px] px-4 pb-16 pt-6 sm:px-6">
-      <h1 className="mb-1 text-[22px] font-semibold tracking-tight">Guide</h1>
-      <p className="mb-6 text-[13.5px] text-faint">
+    <div className="mx-auto max-w-[820px] px-4 pb-6 pt-4 sm:px-6">
+      <div className="eyebrow mb-2">How it works</div>
+      <h1 className="mb-2 font-display text-[34px] font-semibold leading-none tracking-[-0.035em] text-ink sm:text-[42px]">Guide</h1>
+      <p className="mb-7 text-[13.5px] text-faint">
         A note from the developer on what this is and how to use it — not a manual, just the
         things that aren't obvious from clicking around.
       </p>
@@ -48,11 +49,31 @@ export function About() {
         </p>
       </Section>
 
+      <Section title="Get around">
+        <p>
+          The <strong className="text-ink">dock</strong> floating at the bottom of the screen is the
+          main navigation: Overview, Activity, Budget, Wallet, Goals and Bills jump to those parts of
+          the dashboard (the highlight follows you as you scroll), and Reports and Guide open those
+          pages. On a phone it's Home, Activity, Wallet and <strong className="text-ink">More</strong>,
+          which holds everything else.
+        </p>
+        <p>
+          The <Kbd>+</Kbd> in the middle of the dock is the fastest way to log anything — it opens
+          New expense, income, transfer, account or category from any page.
+        </p>
+        <p>
+          The <strong className="text-ink">Financial Orbit</strong> on the dashboard draws this
+          month's income, spending, savings, accounts and debt as orbits around a glass core — each
+          orbit's trail as long as that figure's share of the largest. The exact amounts are listed
+          beside it; click a figure (or an orbit) to jump to where it comes from.
+        </p>
+      </Section>
+
       <Section title="Add an expense">
         <p>Logging a purchase takes a few fields, all on one screen.</p>
         <Steps>
           <li>
-            Click <Kbd>New expense</Kbd>.
+            Click <Kbd>New expense</Kbd> (or <Kbd>+</Kbd> in the dock).
           </li>
           <li>Give it a short name — "Groceries," "Coffee," whatever you'll recognize later.</li>
           <li>Enter the amount, date, category, and the account you paid from.</li>
@@ -61,9 +82,10 @@ export function About() {
           </li>
         </Steps>
         <p>
-          Made a mistake? Every expense row — on the dashboard and in Full History — has an edit
-          pencil, not just a delete button (on a mouse, it appears on hover; on touch it's always
-          there). And if you edit or delete anything (an expense, income, transfer, category, or
+          Made a mistake? Tap any row in <strong className="text-ink">Recent activity</strong> to
+          expand it — its full details, plus <Kbd>Edit</Kbd> and <Kbd>Delete</Kbd>, are right
+          there. In Full history each row has an edit pencil and a delete × (on a mouse they appear
+          on hover; on touch they're always there). And if you edit or delete anything (an expense, income, transfer, category, or
           account), an{' '}
           <strong className="text-ink">Undo</strong> link appears at the bottom of the screen for
           a few seconds afterward — click it to put back exactly what was there before.
@@ -114,9 +136,11 @@ export function About() {
 
       <Section title="Set a monthly budget">
         <p>
-          On the <strong className="text-ink">Budget</strong> card, each category has a small
-          number field on the right. Type an amount and click elsewhere to save it — that's the
-          category's monthly budget.
+          On the <strong className="text-ink">Budget</strong> card, each category is a capsule that
+          fills up, in its own color, as you spend against its budget — with marks at the halfway
+          point and the limit, amber when you're close and red (with the amount you're over) past
+          it. Type an amount into the field at the bottom of a capsule and click elsewhere to save
+          it — that's the category's monthly budget.
         </p>
         <p>
           A budget isn't tied to one month: once set, the same amount applies every month until
@@ -146,10 +170,13 @@ export function About() {
           pre-selects a sensible type automatically; change it if it guesses wrong.
         </p>
         <p>
-          From the <strong className="text-ink">Accounts</strong> card, hover a row for a pencil
-          (rename, recolor, change type or currency) and an × (delete — its past transactions stay
-          in your history, just without an account name attached). Drag the grip handle to
-          reorder. An account's currency locks once it has its first transaction, so a real
+          The <strong className="text-ink">Wallet</strong> shows each account as a card, stacked —
+          tap one to slide it open for the details (a credit card's utilization, current statement
+          and due date; money allocated to goals) and its <Kbd>Edit</Kbd> (rename, recolor, change
+          type or currency) and <Kbd>Delete</Kbd> buttons (its past transactions stay in your
+          history, just without an account name attached). Switch to <Kbd>List</Kbd> for a compact
+          list, where you drag the grip handle to reorder. No card numbers are shown anywhere — the
+          app never asks for or stores them. An account's currency locks once it has its first transaction, so a real
           historical amount can never get silently relabeled into a different currency.
         </p>
       </Section>
@@ -209,15 +236,15 @@ export function About() {
 
       <Section title="View reports">
         <p>
-          Click the bar-chart icon in the header (next to the sync badge) for the{' '}
-          <strong className="text-ink">Reports</strong> page — spending-by-category and
-          income-by-source charts, moved off the dashboard so they get a proper page of their own.
+          Choose <strong className="text-ink">Reports</strong> in the dock for totals over a range,
+          an income-vs-spending cash-flow curve, and spending-by-category and income-by-source
+          charts.
         </p>
         <p>
           Pick a range at the top — <strong className="text-ink">Week</strong>,{' '}
           <strong className="text-ink">Month</strong>, <strong className="text-ink">6 months</strong>,{' '}
           <strong className="text-ink">12 months</strong>, or <strong className="text-ink">Year</strong>{' '}
-          (this calendar year to date) — and both charts update to match. Week and Month bucket by
+          (this calendar year to date) — and everything on the page updates to match. Week and Month bucket by
           day; the others bucket by month. Hover a bar, or click a name in the legend below each
           chart, to isolate one category/source at a time.
         </p>
@@ -246,7 +273,8 @@ export function About() {
 
       <Section title="Back up and restore data">
         <p>
-          Click the small backup icon in the header (next to the theme toggle) for{' '}
+          Click the database icon in the top bar (on a phone: <strong className="text-ink">More</strong>{' '}
+          → <strong className="text-ink">Your data</strong> in the dock) for{' '}
           <strong className="text-ink">Save a backup file</strong> and{' '}
           <strong className="text-ink">Restore from a backup file</strong> — a plain JSON file with
           everything in it. Worth doing before clearing your browser's site data, switching
@@ -255,13 +283,13 @@ export function About() {
         </p>
         <p>
           If you want the same numbers on your phone and your laptop, click{' '}
-          <strong className="text-ink">"Back up to Drive"</strong> in the header and sign in with
+          <strong className="text-ink">"Back up to Drive"</strong> in the top bar (the cloud icon, on a phone) and sign in with
           Google. It backs up to one hidden, private file inside <em>your own</em> Google Drive —
           not a folder you pick, not visible in your normal Drive file list, and the app can't see
           or touch anything else in your Drive. Sign in with the same Google account on another
           device and it pulls the same file down, merging changes rather than overwriting either
           side. Changes save automatically a couple of seconds after you make them — the badge in
-          the header shows "Saving…" while that's in progress and "Saved just now" (or how long ago)
+          the top bar shows "Saving…" while that's in progress and "Saved just now" (or how long ago)
           once it's done, so you can tell at a glance whether the last thing you typed actually went
           up. If a save genuinely fails — no connection, a Drive hiccup — the badge says "Sync
           problem" instead of quietly pretending it worked, and keeps showing the time of your last
@@ -274,7 +302,7 @@ export function About() {
           This app is early — if signing in shows an "unverified app" warning, that's Google
           flagging that the OAuth review hasn't finished (or hasn't been requested) yet, not a
           problem with your data. Depending on where things stand when you're reading this, you
-          may need to be added as an approved tester first; the sync badge in the header will tell
+          may need to be added as an approved tester first; the sync badge in the top bar will tell
           you plainly whether Drive backup is even configured for this deployment ("Saved on this
           device" means it isn't).
         </p>
@@ -287,7 +315,7 @@ export function About() {
       <Section title="Switch to a different Google account">
         <p>
           Signing in once doesn't lock you into that account forever. Click the sync badge in the
-          header and choose <strong className="text-ink">Switch account</strong> — it signs out of
+          top bar and choose <strong className="text-ink">Switch account</strong> — it signs out of
           the current one and immediately opens Google's sign-in so you can pick a different
           account (or the same one under a different email, if that's what changed).
         </p>
@@ -305,10 +333,19 @@ export function About() {
         </p>
       </Section>
 
-      <Section title="Light and dark theme">
+      <Section title="Themes and motion">
         <p>
-          Follows your system setting by default. The sun/moon toggle in the header pins an
-          explicit choice instead, remembered on this device.
+          The palette icon in the top bar opens <strong className="text-ink">Appearance</strong>.
+          Pick a theme — <strong className="text-ink">Midnight Aurora</strong> (the default),{' '}
+          <strong className="text-ink">Pearl Glass</strong> (light), or{' '}
+          <strong className="text-ink">Emerald Luxe</strong> — remembered on this device.
+        </p>
+        <p>
+          <strong className="text-ink">Motion</strong> has three levels: Immersive (the cinematic
+          entrance, the live 3D orbit and drifting background light), Balanced (a still background,
+          with all the interactive feedback) and Minimal (quick, plain transitions only). If your
+          device is set to reduce motion, Minimal is always used. You can also pause just the
+          ambient animation — the drifting light and glowing edges — while keeping everything else.
         </p>
       </Section>
 
@@ -331,7 +368,7 @@ export function About() {
 
       <Section title="Track a savings goal">
         <p>
-          Click <Kbd>New goal</Kbd> below the Accounts card, give it a name and a target amount.
+          Click <Kbd>New goal</Kbd> on the Savings goals card, give it a name and a target amount.
           From there you have two ways to track progress.
         </p>
         <p>
@@ -352,13 +389,19 @@ export function About() {
           it's linked to, right under the numbers, so it's never a mystery where the figure comes
           from.
         </p>
-        <p>Either way, reaching 100% marks the goal "reached" instead of just showing a percentage.</p>
+        <p>
+          Either way, reaching 100% marks the goal "reached" instead of just showing a percentage —
+          with a small celebration the moment it actually crosses the line (once, not every time
+          you open the app).
+        </p>
       </Section>
 
       <Section title="Hide balances">
         <p>
-          The eye icon in the header blanks out every dollar figure on the dashboard and in Full
-          history — summary cards, the budget list, recent activity, the donut, account balances —
+          The eye icon in the top bar blanks out every dollar figure on the dashboard, in Full
+          history and on Reports — summary cards, budgets, recent activity, the breakdown, account
+          balances; the Financial Orbit even draws every trail the same length so proportions don't
+          give figures away —
           for when someone's looking over your shoulder. It's a glance-level toggle, not a lock:
           clicking edit on any row still shows that row's real amount, since you're opening it on
           purpose, and CSV/PDF exports are never masked either. The setting is remembered on this

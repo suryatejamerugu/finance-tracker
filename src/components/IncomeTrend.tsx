@@ -12,7 +12,8 @@ import type { Account, Category, Income, IncomeCategory, Settings } from '../typ
 import { HIDDEN_AMOUNT, shortDate, shortMonthLabel, todayISO } from '../lib/money';
 import { filterByCurrency, live, REPORT_RANGES, trendBuckets, type ReportRange } from '../lib/selectors';
 import { resolveDistinctColors } from '../lib/colors';
-import { EmptyRow } from './Panel';
+import { BarChart3 } from 'lucide-react';
+import { EmptyState, SpatialCard } from './ui/SpatialCard';
 import { AXIS, chartTooltip, InteractiveLegend, useSeriesInteraction } from './chartTheme';
 import { CategoriesModal } from './CategoriesModal';
 
@@ -61,25 +62,29 @@ export function IncomeTrend({
   const colorOf = new Map(resolved.map((r) => [r.name, r.color]));
   const color = (name: string) => colorOf.get(name) ?? '#9A9DA3';
   const { hidden, active, setActive, toggle } = chartSeries;
+  const visibleSeries = series.filter((name) => !hidden.has(name));
 
   return (
     <>
-      <section className="mb-7">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-[15px] font-medium">Income trend</h2>
+      <SpatialCard aria-labelledby="income-trend-title" className="mb-5 p-5 sm:p-6">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <div className="eyebrow mb-1">By source</div>
+            <h2 id="income-trend-title" className="text-[17px] font-semibold leading-tight text-ink">Income trend</h2>
+          </div>
           <button
             type="button"
             onClick={() => setManagingCategories(true)}
-            className="rounded-md px-2 py-1.5 -my-1 text-[12px] text-faint hover:text-brand"
+            className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
           >
             Categories
           </button>
         </div>
-        <div className="rounded-xl border border-rule bg-raised shadow-card card-hover">
+        <div>
           {series.length === 0 ? (
-            <EmptyRow>No income in the selected {rangeLabel}.</EmptyRow>
+            <EmptyState icon={<BarChart3 size={18} />}>No income in the selected {rangeLabel}.</EmptyState>
           ) : (
-            <div className="p-3">
+            <div className="mt-4" key={`${range}-${currency}`}>
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
                   <CartesianGrid stroke="var(--color-rule)" vertical={false} />
@@ -98,13 +103,14 @@ export function IncomeTrend({
                     tickFormatter={hideBalances ? () => HIDDEN_AMOUNT : undefined}
                   />
                   <Tooltip {...chartTooltip(currency, locale, hideBalances)} />
-                  {series
-                    .filter((name) => !hidden.has(name))
-                    .map((name) => (
+                  {visibleSeries.map((name, i) => (
                       <Bar
                         key={name}
                         dataKey={name}
                         stackId="incomes"
+                        radius={i === visibleSeries.length - 1 ? [6, 6, 0, 0] : 0}
+                        maxBarSize={34}
+                        animationDuration={900}
                         fill={color(name)}
                         fillOpacity={active === null || active === name ? 1 : 0.3}
                         onMouseEnter={() => setActive(name)}
@@ -125,7 +131,7 @@ export function IncomeTrend({
             </div>
           )}
         </div>
-      </section>
+      </SpatialCard>
 
       {managingCategories && (
         <CategoriesModal

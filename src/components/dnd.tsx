@@ -4,6 +4,7 @@ import {
   arrayMove,
   SortableContext,
   sortableKeyboardCoordinates,
+  rectSortingStrategy,
   useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
@@ -15,10 +16,13 @@ export { arrayMove };
 export function SortableList({
   ids,
   onReorder,
+  layout = 'list',
   children,
 }: {
   ids: string[];
   onReorder: (nextIds: string[]) => void;
+  /** 'grid' for multi-column layouts (budget capsules), where items move in two dimensions. */
+  layout?: 'list' | 'grid';
   children: ReactNode;
 }) {
   const sensors = useSensors(
@@ -39,7 +43,7 @@ export function SortableList({
 
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+      <SortableContext items={ids} strategy={layout === 'grid' ? rectSortingStrategy : verticalListSortingStrategy}>
         {children}
       </SortableContext>
     </DndContext>
@@ -49,7 +53,7 @@ export function SortableList({
 type HandleProps = Pick<ReturnType<typeof useSortable>, 'attributes' | 'listeners' | 'setActivatorNodeRef'>;
 
 /** One draggable row. Only the drag handle (not the whole row) starts a drag, so inputs/buttons inside still work. */
-export function SortableRow({ id, children }: { id: string; children: (handle: HandleProps) => ReactNode }) {
+export function SortableRow({ id, className, children }: { id: string; className?: string; children: (handle: HandleProps) => ReactNode }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id,
   });
@@ -57,10 +61,12 @@ export function SortableRow({ id, children }: { id: string; children: (handle: H
   return (
     <div
       ref={setNodeRef}
+      className={className}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging ? 0.5 : 1,
+        opacity: isDragging ? 0.6 : 1,
+        scale: isDragging ? '1.02' : undefined,
         position: 'relative',
         zIndex: isDragging ? 10 : undefined,
       }}
