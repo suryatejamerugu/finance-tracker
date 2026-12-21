@@ -48,9 +48,12 @@ export default function App() {
     return () => window.clearTimeout(t)
   }, [ready])
 
-  // Warm the other pages once the first one is up, so later navigations are instant.
+  // Warm the other pages once the first one is up, so later navigations are
+  // instant — skipped when the browser asks to save data (links still
+  // prefetch on hover/focus, and navigate() loads on demand either way).
   useEffect(() => {
     if (!ready) return
+    if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
     const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1500))
     idle(() => {
       void loadPage('/reports')
@@ -79,7 +82,7 @@ export default function App() {
         onOpenData={() => setDataOpen(true)}
       />
 
-      <main id="main" className="relative flex-1 pb-10">
+      <main id="main" className="relative min-h-dvh flex-1 pb-10">
         {sync.state === 'error' && sync.error && (
           <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
             <p role="alert" className="mb-3 rounded-xl border border-over/30 bg-over-soft px-4 py-2.5 text-[13px] text-over">

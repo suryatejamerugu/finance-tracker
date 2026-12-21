@@ -129,7 +129,16 @@ export function SavingsGoals({
         />
 
         {goals.length === 0 ? (
-          <EmptyState icon={<Target size={18} />}>No savings goals yet — set one and watch it fill as you save.</EmptyState>
+          <EmptyState
+            icon={<Target size={18} />}
+            action={
+              <button type="button" onClick={() => setCreating(true)} className="press mt-1 inline-flex items-center gap-1.5 rounded-full bg-brand-gradient px-4 py-2 text-[12.5px] font-medium text-on-cta">
+                <Plus size={14} aria-hidden="true" /> Create a goal
+              </button>
+            }
+          >
+            No savings goals yet. Set a target — track it by hand, or link it to an account and watch it fill as the balance grows.
+          </EmptyState>
         ) : (
           <div className="-mx-2 mt-4 max-h-[520px] overflow-y-auto">
             <SortableList ids={goals.map((g) => g.id)} onReorder={handleReorder}>

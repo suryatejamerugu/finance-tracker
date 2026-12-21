@@ -111,7 +111,7 @@
     --color-under-soft: rgb(16 185 129 / 0.12);
     --color-over: #e11d48;
     --color-over-soft: rgb(225 29 72 / 0.08);
-    --color-amber: #b45309;
+    --color-amber: #92400e;
     --color-amber-soft: rgb(245 158 11 / 0.14);
     --color-gold: #a16207;
     --color-on-cta: #ffffff;
@@ -478,11 +478,6 @@
     color: var(--color-ink);
     border-color: color-mix(in srgb, var(--color-brand) 55%, transparent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-  }
-
-  .bar-fill {
-    border-radius: 999px;
-    transition: width 0.9s var(--ease-out-expo);
   }
 
   .sheet-backdrop {

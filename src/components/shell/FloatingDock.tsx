@@ -378,6 +378,7 @@ function QuickAdd({ mobile }: { mobile?: boolean }) {
       <div
         role="menu"
         aria-label="Quick add"
+        inert={!open}
         aria-hidden={!open}
         className={`absolute bottom-full left-1/2 mb-4 flex w-max -translate-x-1/2 flex-col gap-1.5 ${open ? '' : 'pointer-events-none'}`}
       >

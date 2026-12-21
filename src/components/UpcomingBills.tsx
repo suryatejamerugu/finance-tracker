@@ -220,7 +220,16 @@ export function UpcomingBills({
         </div>
 
         {bills.length === 0 && presence.length === 0 ? (
-          <EmptyState icon={<CalendarClock size={18} />}>Nothing due right now. Set up a recurring bill or income above.</EmptyState>
+          <EmptyState
+            icon={<CalendarClock size={18} />}
+            action={
+              <button type="button" onClick={() => setCreating(true)} className="press mt-1 inline-flex items-center gap-1.5 rounded-full bg-brand-gradient px-4 py-2 text-[12.5px] font-medium text-on-cta">
+                <Plus size={14} aria-hidden="true" /> Add a recurring bill
+              </button>
+            }
+          >
+            Nothing due right now. Rent, subscriptions and paychecks set up here appear on the timeline when they come due — never logged without your click.
+          </EmptyState>
         ) : sortMode === 'custom' ? (
           <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto">
             <SortableList ids={shown.map((b) => b.entry.id)} onReorder={handleReorder}>

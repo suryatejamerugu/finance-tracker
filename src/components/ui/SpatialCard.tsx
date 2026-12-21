@@ -63,17 +63,18 @@ export function CardHeader({
   );
 }
 
-/** A soft empty state with an icon halo, used wherever a list or chart has nothing to show yet. */
-export function EmptyState({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+/** A soft empty state with an icon halo and an optional next step, centered in whatever space its card has. */
+export function EmptyState({ icon, children, action }: { icon?: ReactNode; children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 px-6 py-9 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-9 text-center">
       {icon && (
-        <span className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-rule bg-brand-soft text-brand">
-          <span className="absolute inset-0 rounded-2xl bg-brand/10 blur-md" aria-hidden="true" />
+        <span className="relative flex h-12 w-12 items-center justify-center rounded-2xl border border-rule bg-brand-soft text-brand">
+          <span className="absolute inset-0 rounded-2xl bg-brand/15 blur-lg" aria-hidden="true" />
           <span className="relative">{icon}</span>
         </span>
       )}
-      <p className="max-w-[28ch] text-[13px] leading-relaxed text-faint">{children}</p>
+      <p className="max-w-[30ch] text-[13px] leading-relaxed text-faint">{children}</p>
+      {action}
     </div>
   );
 }

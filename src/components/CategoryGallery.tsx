@@ -178,7 +178,7 @@ export function CategoryGallery({
                           <div className="figure text-[26px] text-ink">{budget > 0 ? `${Math.round(usage * 100)}%` : hideBalances ? HIDDEN_AMOUNT : money(spent)}</div>
                           <div className="mt-1 flex items-baseline justify-between gap-1 text-[11.5px]">
                             {budget > 0 ? (
-                              <span className="num truncate text-muted">{hideBalances ? HIDDEN_AMOUNT : money(spent)}</span>
+                              <span className="num shrink-0 text-muted">{hideBalances ? HIDDEN_AMOUNT : money(spent)}</span>
                             ) : (
                               <span className="text-faint">spent</span>
                             )}
@@ -197,7 +197,7 @@ export function CategoryGallery({
                                   inputMode="decimal"
                                   placeholder="Set budget"
                                   aria-label={`Monthly ${currency} budget for ${s.category.name}`}
-                                  className={`num w-[86px] min-w-0 rounded-lg border bg-transparent px-1.5 py-0.5 text-right text-[11.5px] outline-none transition-colors focus:border-brand focus:bg-raised/70 focus:text-ink ${budget > 0 ? 'border-transparent text-faint hover:border-rule' : 'border-dashed border-rule-strong text-muted placeholder:text-faint hover:border-brand'}`}
+                                  className={`num w-[74px] min-w-0 rounded-lg border bg-transparent px-1.5 py-0.5 text-right text-[11.5px] outline-none transition-colors focus:border-brand focus:bg-raised/70 focus:text-ink ${budget > 0 ? 'border-transparent text-faint hover:border-rule' : 'border-dashed border-rule-strong text-muted placeholder:text-faint hover:border-brand'}`}
                                 />
                               )
                             ) : (
