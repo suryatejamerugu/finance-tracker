@@ -1,0 +1,539 @@
+/**
+ * The accounting engine: the ONE place that decides what each stored row
+ * means financially. Every dashboard figure, report, chart, budget and
+ * balance is built from the `Movement`s produced here, so the same rules
+ * apply everywhere and no UI component carries its own classification.
+ *
+ * Storage is unchanged in shape: rows still live in three tables (expenses,
+ * incomes, transfers) with positive amounts. Each row may now carry an
+ * optional `kind`; when it doesn't, its meaning is derived — an income from
+ * its source's treatment, a transfer from the two account types, an
+ * expense is a purchase. Nothing is rewritten to apply these rules.
+ *
+ * ── Definitions (per month, per currency) ───────────────────────────────
+ *  Income              Earned income only: rows whose treatment is 'income'
+ *                      (salary, dividends, interest earned…). Never transfers,
+ *                      refunds, reimbursements, rewards, loan proceeds,
+ *                      balance adjustments or credit-limit changes.
+ *  Spending            Purchases, interest and fees in spending categories
+ *                      (or uncategorised), MINUS refunds, reimbursements and
+ *                      rewards. Recognised when the purchase happens — a card
+ *                      purchase counts in its month; paying the card later
+ *                      never counts again. Refunds count in the month they
+ *                      arrive (see REFUND POLICY).
+ *  Income − spending   The "net" headline. Not the same as cash movement.
+ *  Cash in / cash out  Money crossing the boundary of your cash accounts
+ *                      (checking, savings, NRO/NRE, cash, other, or no
+ *                      account). Transfers between two cash accounts are not
+ *                      cash in or out. A card purchase is NOT cash out; the
+ *                      card payment is.
+ *  Net cash movement   Cash in − cash out.
+ *  Debt payments       Credit card payments, loan principal repaid, and
+ *                      expenses in 'debt' categories.
+ *  Savings allocations Transfers into savings/investment accounts from other
+ *                      account types, and expenses in 'savings' categories.
+ *  Budget usage        Per category: expenses (any non-adjustment kind) +
+ *                      transfers tagged to the category − refunds,
+ *                      reimbursements and rewards credited to it.
+ *  Budget remaining    Σ over BUDGETED categories of (budget − usage). Spending
+ *                      in categories without a budget does not reduce it.
+ *
+ * REFUND POLICY: a refund, reimbursement or reward reduces spending in the
+ * month it is received, credited to its category (its own categoryId, else
+ * the category of the expense it refunds, else uncategorised). Past months
+ * are never rewritten by a later refund, so a closed month's report stays
+ * as it was when you reviewed it.
+ *
+ * BALANCES follow the stored ledger exactly (initial + in − out). The only
+ * kinds that don't move a balance are a transfer marked reversed and an
+ * income explicitly classified 'credit_limit' (a limit change is not money).
+ * A legacy income whose SOURCE merely implies credit_limit keeps moving its
+ * balance until it is reviewed, so no historical balance changes silently.
+ */
+import type {
+  Account,
+  AccountType,
+  Category,
+  CategoryKind,
+  Cents,
+  Expense,
+  ExpenseKind,
+  Income,
+  IncomeCategory,
+  IncomeTreatment,
+  ISOMonth,
+  Transfer,
+  TransferKind,
+} from '../types';
+import { nameKey } from './names';
+
+/* ------------------------------ Account types ----------------------------- */
+
+const CASH_TYPES: ReadonlySet<AccountType> = new Set(['checking', 'savings', 'nro', 'nre', 'cash', 'other']);
+const SAVINGS_TYPES: ReadonlySet<AccountType> = new Set(['savings', 'investment', 'nre']);
+
+/** A cash account holds spendable money. No account at all is treated as cash (paid in cash). */
+export function isCashAccount(account: Account | null | undefined): boolean {
+  return !account || CASH_TYPES.has(account.type);
+}
+
+/** Credit cards and loans: a negative balance is money owed. */
+export function isLiability(account: Account | null | undefined): boolean {
+  return !!account && (account.type === 'credit_card' || account.type === 'loan');
+}
+
+/* ------------------------------ Classification ---------------------------- */
+
+/** Built-in income sources and what they mean. Matched by normalized name, and only for these exact defaults. */
+const DEFAULT_SOURCE_TREATMENTS: Record<string, IncomeTreatment> = {
+  [nameKey('Salary')]: 'income',
+  [nameKey('Dividend')]: 'income',
+  [nameKey('Credit Rewards')]: 'reward',
+  [nameKey('Return / Refund Credits')]: 'refund',
+  [nameKey('Splitwise')]: 'reimbursement',
+  [nameKey('Debt Repayment')]: 'reimbursement',
+  [nameKey('Money Transfer')]: 'transfer',
+  [nameKey('Credit Limit Increased')]: 'credit_limit',
+};
+
+/** A source's treatment: its own setting, else the meaning of the built-in default it is named after, else earned income. */
+export function sourceTreatment(source: Pick<IncomeCategory, 'name' | 'treatment'> | null | undefined): IncomeTreatment {
+  if (!source) return 'income';
+  if (source.treatment) return source.treatment;
+  return DEFAULT_SOURCE_TREATMENTS[nameKey(source.name)] ?? 'income';
+}
+
+/** Whether a source's treatment comes from its stored setting or from the built-in default rule. */
+export function sourceTreatmentIsDerived(source: Pick<IncomeCategory, 'name' | 'treatment'>): boolean {
+  return !source.treatment && nameKey(source.name) in DEFAULT_SOURCE_TREATMENTS;
+}
+
+export interface TransferSuggestion {
+  kind: TransferKind;
+  /** True when account types alone can't settle the meaning — the form must ask. */
+  ambiguous: boolean;
+  /** The classifications that make sense for this pair, suggested first. */
+  options: TransferKind[];
+}
+
+/** What a movement between two account types most likely is. */
+export function suggestTransferKind(from: Account | null | undefined, to: Account | null | undefined): TransferSuggestion {
+  const f = from?.type;
+  const t = to?.type;
+  if (t === 'credit_card' && f !== 'credit_card') return { kind: 'card_payment', ambiguous: false, options: ['card_payment', 'transfer'] };
+  if (f === 'loan' && t !== 'loan') return { kind: 'loan_disbursement', ambiguous: false, options: ['loan_disbursement', 'transfer'] };
+  if (t === 'loan' && f !== 'loan') return { kind: 'loan_repayment', ambiguous: false, options: ['loan_repayment', 'transfer'] };
+  if (f === 'credit_card' && t !== 'credit_card' && t !== undefined)
+    return { kind: 'cash_advance', ambiguous: true, options: ['cash_advance', 'credit_refund', 'transfer'] };
+  return { kind: 'transfer', ambiguous: false, options: ['transfer'] };
+}
+
+export type MovementKind =
+  | 'income'
+  | 'expense'
+  | 'card_purchase'
+  | 'interest'
+  | 'fee'
+  | 'adjustment'
+  | 'refund'
+  | 'card_refund'
+  | 'reimbursement'
+  | 'reward'
+  | 'transfer_in'
+  | 'loan_proceeds'
+  | 'credit_limit'
+  | TransferKind;
+
+export const MOVEMENT_LABELS: Record<MovementKind, string> = {
+  income: 'Income',
+  expense: 'Expense',
+  card_purchase: 'Card purchase',
+  interest: 'Interest',
+  fee: 'Fee',
+  adjustment: 'Balance adjustment',
+  refund: 'Refund',
+  card_refund: 'Card refund',
+  reimbursement: 'Reimbursement',
+  reward: 'Reward',
+  transfer_in: 'Transfer in',
+  loan_proceeds: 'Loan proceeds',
+  credit_limit: 'Credit limit change',
+  transfer: 'Transfer',
+  card_payment: 'Card payment',
+  loan_repayment: 'Loan repayment',
+  loan_disbursement: 'Loan disbursement',
+  cash_advance: 'Cash advance',
+  credit_refund: 'Card credit refund',
+};
+
+export const EXPENSE_KIND_LABELS: Record<ExpenseKind, string> = {
+  purchase: 'Purchase',
+  interest: 'Interest charge',
+  fee: 'Fee',
+  adjustment: 'Balance adjustment',
+};
+
+export const INCOME_TREATMENT_LABELS: Record<IncomeTreatment, string> = {
+  income: 'Earned income',
+  refund: 'Refund',
+  reimbursement: 'Reimbursement / shared expense',
+  reward: 'Cashback or reward',
+  transfer: 'Transfer from outside',
+  loan: 'Loan proceeds',
+  adjustment: 'Balance adjustment',
+  credit_limit: 'Credit limit change',
+};
+
+export const INCOME_TREATMENT_HINTS: Record<IncomeTreatment, string> = {
+  income: 'Counts as income.',
+  refund: 'Reduces spending in its category — not income.',
+  reimbursement: 'Reduces your share of spending — not income.',
+  reward: 'Treated as a rebate that reduces spending — not income.',
+  transfer: 'Your own money arriving from outside the app — not income.',
+  loan: 'Borrowed money — cash in, not income.',
+  adjustment: 'Corrects a balance only — not income or spending.',
+  credit_limit: 'Not money. Change the card’s limit from the account instead.',
+};
+
+export const TRANSFER_KIND_LABELS: Record<TransferKind, string> = {
+  transfer: 'Internal transfer',
+  card_payment: 'Credit card payment',
+  loan_repayment: 'Loan repayment',
+  loan_disbursement: 'Loan disbursement',
+  cash_advance: 'Cash advance',
+  credit_refund: 'Card credit refund',
+};
+
+export const CATEGORY_KIND_LABELS: Record<CategoryKind, string> = {
+  spending: 'Spending',
+  debt: 'Debt repayment',
+  savings: 'Savings & investing',
+};
+
+/* -------------------------------- Movements ------------------------------- */
+
+export interface Movement {
+  id: string;
+  table: 'expenses' | 'incomes' | 'transfers';
+  kind: MovementKind;
+  date: string;
+  month: ISOMonth;
+  currency: string;
+  amount: Cents;
+  /** Contribution to earned income. */
+  income: Cents;
+  /** Contribution to recognised spending (negative for refunds/rewards/reimbursements). */
+  spending: Cents;
+  /** The category this movement's spending and budget effect is attributed to. */
+  categoryId: string | null;
+  /** Contribution to that category's budget usage (negative for credits). */
+  budget: Cents;
+  sourceId: string | null;
+  cashIn: Cents;
+  cashOut: Cents;
+  debtPayment: Cents;
+  savings: Cents;
+  /** Signed balance changes this movement applies, by account id. */
+  effects: Array<[string, Cents]>;
+  /** For transfers: true when the kind came from the account types rather than an explicit choice. */
+  derived: boolean;
+  reversed: boolean;
+}
+
+export interface LedgerInput {
+  accounts: Account[];
+  categories: Category[];
+  incomeCategories: IncomeCategory[];
+  expenses: Expense[];
+  incomes: Income[];
+  transfers: Transfer[];
+}
+
+/** id → canonical id, following `mergedInto` chains (cycle-safe). */
+export function aliasMap(rows: Array<{ id: string; mergedInto?: string | null }>): Map<string, string> {
+  const next = new Map<string, string>();
+  for (const r of rows) if (r.mergedInto && r.mergedInto !== r.id) next.set(r.id, r.mergedInto);
+  const out = new Map<string, string>();
+  for (const id of next.keys()) {
+    let cur = id;
+    const seen = new Set<string>([cur]);
+    while (next.has(cur)) {
+      const n = next.get(cur) as string;
+      if (seen.has(n)) break;
+      seen.add(n);
+      cur = n;
+    }
+    out.set(id, cur);
+  }
+  return out;
+}
+
+export const resolveId = (id: string | null | undefined, aliases: Map<string, string>): string | null =>
+  id ? (aliases.get(id) ?? id) : null;
+
+/**
+ * Turns every live row into a classified Movement. Pure and deterministic —
+ * the whole app's financial picture is a function of this list.
+ */
+export function buildMovements(input: LedgerInput, homeCurrency: string): Movement[] {
+  const accountById = new Map(input.accounts.map((a) => [a.id, a]));
+  const catAlias = aliasMap(input.categories);
+  const srcAlias = aliasMap(input.incomeCategories);
+  const categoryById = new Map(input.categories.map((c) => [c.id, c]));
+  const sourceById = new Map(input.incomeCategories.map((c) => [c.id, c]));
+  const expenseById = new Map(input.expenses.map((e) => [e.id, e]));
+
+  const catKind = (id: string | null): CategoryKind => (id ? (categoryById.get(id)?.kind ?? 'spending') : 'spending');
+  const currencyOf = (accountId: string | null | undefined) =>
+    (accountId && accountById.get(accountId)?.currency) || homeCurrency;
+
+  const out: Movement[] = [];
+  const base = (row: { id: string; date: string; amount: Cents }, table: Movement['table']) => ({
+    id: row.id,
+    table,
+    date: row.date,
+    month: row.date.slice(0, 7),
+    amount: row.amount,
+    income: 0,
+    spending: 0,
+    categoryId: null as string | null,
+    budget: 0,
+    sourceId: null as string | null,
+    cashIn: 0,
+    cashOut: 0,
+    debtPayment: 0,
+    savings: 0,
+    effects: [] as Array<[string, Cents]>,
+    derived: false,
+    reversed: false,
+  });
+
+  /** Spending-like amount routed by the category's kind: consumption, debt or savings. */
+  const route = (m: ReturnType<typeof base>, categoryId: string | null, amount: Cents, alwaysSpending = false) => {
+    const k = alwaysSpending ? 'spending' : catKind(categoryId);
+    if (k === 'debt') m.debtPayment += amount;
+    else if (k === 'savings') m.savings += amount;
+    else m.spending += amount;
+  };
+
+  for (const e of input.expenses) {
+    if (e.deleted) continue;
+    const account = e.accountId ? accountById.get(e.accountId) : null;
+    const m = base(e, 'expenses');
+    const kind = e.kind ?? 'purchase';
+    const categoryId = resolveId(e.categoryId, catAlias);
+    m.categoryId = categoryId;
+    if (e.accountId) m.effects.push([e.accountId, -e.amount]);
+    let label: MovementKind;
+    if (kind === 'adjustment') {
+      label = 'adjustment';
+    } else {
+      label = kind === 'interest' ? 'interest' : kind === 'fee' ? 'fee' : account?.type === 'credit_card' ? 'card_purchase' : 'expense';
+      route(m, categoryId, e.amount, kind === 'interest' || kind === 'fee');
+      m.budget = e.amount;
+      if (isCashAccount(account)) m.cashOut = e.amount;
+    }
+    out.push({ ...m, kind: label, currency: currencyOf(e.accountId) });
+  }
+
+  for (const i of input.incomes) {
+    if (i.deleted) continue;
+    const account = i.accountId ? accountById.get(i.accountId) : null;
+    const m = base(i, 'incomes');
+    const sourceId = resolveId(i.sourceId, srcAlias);
+    m.sourceId = sourceId;
+    const treatment: IncomeTreatment = i.kind ?? sourceTreatment(sourceId ? sourceById.get(sourceId) : null);
+    const explicitLimit = i.kind === 'credit_limit';
+    if (i.accountId && !explicitLimit) m.effects.push([i.accountId, i.amount]);
+    const cash = isCashAccount(account);
+    let label: MovementKind;
+    switch (treatment) {
+      case 'income':
+        label = 'income';
+        m.income = i.amount;
+        if (cash) m.cashIn = i.amount;
+        break;
+      case 'refund':
+      case 'reimbursement':
+      case 'reward': {
+        label = treatment === 'refund' ? (account?.type === 'credit_card' ? 'card_refund' : 'refund') : treatment;
+        const refunded = i.refundOf ? expenseById.get(i.refundOf) : null;
+        const categoryId = resolveId(i.categoryId ?? refunded?.categoryId ?? null, catAlias);
+        m.categoryId = categoryId;
+        route(m, categoryId, -i.amount);
+        m.budget = -i.amount;
+        if (cash) m.cashIn = i.amount;
+        break;
+      }
+      case 'transfer':
+        label = 'transfer_in';
+        if (cash) m.cashIn = i.amount;
+        break;
+      case 'loan':
+        label = 'loan_proceeds';
+        if (cash) m.cashIn = i.amount;
+        break;
+      case 'adjustment':
+        label = 'adjustment';
+        break;
+      case 'credit_limit':
+      default:
+        label = 'credit_limit';
+        break;
+    }
+    out.push({ ...m, kind: label, currency: currencyOf(i.accountId) });
+  }
+
+  for (const t of input.transfers) {
+    if (t.deleted) continue;
+    const from = t.fromAccountId ? accountById.get(t.fromAccountId) : null;
+    const to = t.toAccountId ? accountById.get(t.toAccountId) : null;
+    const m = base(t, 'transfers');
+    const derived = !t.kind;
+    const kind: TransferKind = t.kind ?? suggestTransferKind(from, to).kind;
+    m.derived = derived;
+    m.reversed = !!t.reversed;
+    m.categoryId = resolveId(t.categoryId ?? null, catAlias);
+    const currency = currencyOf(t.fromAccountId ?? t.toAccountId);
+    if (t.reversed) {
+      out.push({ ...m, kind, currency });
+      continue;
+    }
+    const split = kind === 'loan_repayment' ? Math.max(0, (t.interest ?? 0) + (t.fees ?? 0)) : 0;
+    const charges = Math.min(split, t.amount);
+    const principal = t.amount - charges;
+    if (t.fromAccountId) m.effects.push([t.fromAccountId, -t.amount]);
+    if (t.toAccountId) m.effects.push([t.toAccountId, principal]);
+
+    const fromCash = isCashAccount(from) && !!t.fromAccountId;
+    const toCash = isCashAccount(to) && !!t.toAccountId;
+    if (fromCash && !toCash) m.cashOut = t.amount;
+    if (!fromCash && toCash) m.cashIn = t.amount;
+
+    if (kind === 'card_payment') m.debtPayment = t.amount;
+    else if (kind === 'loan_repayment') {
+      m.debtPayment = principal;
+      m.spending = charges;
+    } else if (kind === 'transfer' && to && SAVINGS_TYPES.has(to.type) && !(from && SAVINGS_TYPES.has(from.type))) {
+      m.savings = t.amount;
+    }
+    if (m.categoryId) m.budget = t.amount;
+    out.push({ ...m, kind, currency });
+  }
+
+  return out;
+}
+
+/* --------------------------------- Metrics -------------------------------- */
+
+export interface Totals {
+  income: Cents;
+  spending: Cents;
+  net: Cents;
+  cashIn: Cents;
+  cashOut: Cents;
+  netCash: Cents;
+  debtPayments: Cents;
+  savings: Cents;
+  /** Refunds, reimbursements and rewards received (positive). */
+  credits: Cents;
+}
+
+export const ZERO_TOTALS: Totals = {
+  income: 0,
+  spending: 0,
+  net: 0,
+  cashIn: 0,
+  cashOut: 0,
+  netCash: 0,
+  debtPayments: 0,
+  savings: 0,
+  credits: 0,
+};
+
+const CREDIT_KINDS: ReadonlySet<MovementKind> = new Set(['refund', 'card_refund', 'reimbursement', 'reward']);
+
+export function totalsOf(movements: Movement[]): Totals {
+  const t = { ...ZERO_TOTALS };
+  for (const m of movements) {
+    t.income += m.income;
+    t.spending += m.spending;
+    t.cashIn += m.cashIn;
+    t.cashOut += m.cashOut;
+    t.debtPayments += m.debtPayment;
+    t.savings += m.savings;
+    if (CREDIT_KINDS.has(m.kind)) t.credits += m.amount;
+  }
+  t.net = t.income - t.spending;
+  t.netCash = t.cashIn - t.cashOut;
+  return t;
+}
+
+export const scope = (movements: Movement[], currency: string, month?: ISOMonth): Movement[] =>
+  movements.filter((m) => m.currency === currency && (month === undefined || m.month === month));
+
+export function monthTotals(movements: Movement[], month: ISOMonth, currency: string): Totals {
+  return totalsOf(scope(movements, currency, month));
+}
+
+/** Budget usage per (canonical) category id for one month and currency. */
+export function categoryUsage(movements: Movement[], month: ISOMonth, currency: string): Map<string, Cents> {
+  const usage = new Map<string, Cents>();
+  for (const m of movements) {
+    if (m.month !== month || m.currency !== currency || !m.categoryId || m.budget === 0) continue;
+    usage.set(m.categoryId, (usage.get(m.categoryId) ?? 0) + m.budget);
+  }
+  return usage;
+}
+
+/** Spending per category (canonical id, or 'none') — what the breakdown donut and trend charts show. */
+export function spendingByCategory(movements: Movement[]): Map<string, Cents> {
+  const out = new Map<string, Cents>();
+  for (const m of movements) {
+    if (m.spending === 0) continue;
+    const key = m.categoryId ?? 'none';
+    out.set(key, (out.get(key) ?? 0) + m.spending);
+  }
+  return out;
+}
+
+/** Balance per account id, from the initial amount plus every movement's effects. */
+export function accountBalances(accounts: Account[], movements: Movement[]): Map<string, Cents> {
+  const balances = new Map(accounts.map((a) => [a.id, a.initialAmount]));
+  for (const m of movements) {
+    for (const [id, delta] of m.effects) {
+      if (balances.has(id)) balances.set(id, (balances.get(id) as Cents) + delta);
+    }
+  }
+  return balances;
+}
+
+/** Everything a transfer form needs to preview before saving: which balances move and by how much. */
+export function previewTransfer(
+  from: Account | null | undefined,
+  to: Account | null | undefined,
+  amount: Cents,
+  kind: TransferKind,
+  charges = 0,
+): Array<{ account: Account; delta: Cents; note: string }> {
+  const out: Array<{ account: Account; delta: Cents; note: string }> = [];
+  const principal = kind === 'loan_repayment' ? Math.max(0, amount - charges) : amount;
+  const describe = (a: Account, delta: Cents) => {
+    if (a.type === 'credit_card') return delta > 0 ? 'owed goes down · available credit goes up' : 'owed goes up · available credit goes down';
+    if (a.type === 'loan') return delta > 0 ? 'loan balance owed goes down' : 'loan balance owed goes up';
+    return delta > 0 ? 'balance goes up' : 'balance goes down';
+  };
+  if (from) out.push({ account: from, delta: -amount, note: describe(from, -amount) });
+  if (to) out.push({ account: to, delta: principal, note: describe(to, principal) });
+  return out;
+}
+
+/** How a transfer kind affects the headline metrics — shown under the form so nothing is a surprise. */
+export const TRANSFER_KIND_EFFECT: Record<TransferKind, string> = {
+  transfer: 'Moves money between your own accounts. Not income or spending.',
+  card_payment: 'Pays down the card. Not spending — the purchases were already counted when you made them.',
+  loan_repayment: 'Reduces the loan. Any interest or fees you enter count as spending; principal does not.',
+  loan_disbursement: 'Borrowed money arriving. Cash in, but not income.',
+  cash_advance: 'Cash drawn on the card. The card balance owed goes up; not income.',
+  credit_refund: 'The card issuer returning a credit balance to you. Not income.',
+};

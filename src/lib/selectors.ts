@@ -12,8 +12,27 @@ import type {
   SavingsGoal,
   Transfer,
 } from '../types';
+import type { IncomeCategory } from '../types';
 import { monthOf, shiftMonth, toISODate } from './money';
 import { resolveDistinctColors } from './colors';
+import {
+  accountBalances,
+  buildMovements,
+  categoryUsage,
+  scope,
+  spendingByCategory,
+  totalsOf,
+  type Movement,
+  type Totals,
+} from './accounting';
+
+/** Optional extra tables so the older call signatures can still run through the full accounting rules. */
+export interface LedgerContext {
+  incomes?: Income[];
+  transfers?: Transfer[];
+  categories?: Category[];
+  incomeCategories?: IncomeCategory[];
+}
 
 export const live = <T extends { deleted: boolean }>(rows: T[]): T[] => rows.filter((r) => !r.deleted);
 
@@ -85,20 +104,36 @@ export function buildCategoryStatuses(
   month: ISOMonth,
   currency: string,
   homeCurrency: string,
+  ctx: LedgerContext = {},
 ): CategoryStatus[] {
-  const prev = shiftMonth(month, -1);
-  const rows = filterByCurrency(live(expenses), accounts, currency, homeCurrency);
+  const movements = buildMovements(
+    {
+      accounts,
+      categories,
+      incomeCategories: ctx.incomeCategories ?? [],
+      expenses,
+      incomes: ctx.incomes ?? [],
+      transfers: ctx.transfers ?? [],
+    },
+    homeCurrency,
+  );
+  return categoryStatusesFrom(categories, movements, month, currency);
+}
 
-  const thisMonth = new Map<string, Cents>();
-  const lastMonth = new Map<string, Cents>();
-  for (const e of rows) {
-    if (!e.categoryId) continue;
-    const m = monthOf(e.date);
-    const bucket = m === month ? thisMonth : m === prev ? lastMonth : null;
-    if (!bucket) continue;
-    bucket.set(e.categoryId, (bucket.get(e.categoryId) ?? 0) + e.amount);
-  }
-
+/**
+ * Budget usage comes from the accounting engine (lib/accounting.ts): every
+ * expense in the category, plus transfers tagged to it, minus refunds,
+ * reimbursements and rewards credited to it. Usage recorded against an
+ * archived duplicate is resolved to the category it was merged into.
+ */
+export function categoryStatusesFrom(
+  categories: Category[],
+  movements: Movement[],
+  month: ISOMonth,
+  currency: string,
+): CategoryStatus[] {
+  const thisMonth = categoryUsage(movements, month, currency);
+  const lastMonth = categoryUsage(movements, shiftMonth(month, -1), currency);
   return live(categories)
     .sort((a, b) => a.order - b.order)
     .map((category) => {
@@ -131,58 +166,54 @@ export function buildAccountStatuses(
   incomes: Income[],
   transfers: Transfer[],
 ): AccountStatus[] {
-  const liveExpenses = live(expenses);
-  const liveIncomes = live(incomes);
-  const liveTransfers = live(transfers);
+  const movements = buildMovements(
+    { accounts, categories: [], incomeCategories: [], expenses, incomes, transfers },
+    'USD',
+  );
+  return accountStatusesFrom(accounts, movements);
+}
 
+/** Balances straight from each movement's effects — see accounting.ts for the two kinds that don't move money. */
+export function accountStatusesFrom(accounts: Account[], movements: Movement[]): AccountStatus[] {
+  const balances = accountBalances(accounts, movements);
+  const parts = new Map<string, { inc: Cents; exp: Cents; tin: Cents; tout: Cents }>();
+  for (const m of movements) {
+    for (const [id, delta] of m.effects) {
+      const p = parts.get(id) ?? { inc: 0, exp: 0, tin: 0, tout: 0 };
+      if (m.table === 'incomes') p.inc += delta;
+      else if (m.table === 'expenses') p.exp -= delta;
+      else if (delta >= 0) p.tin += delta;
+      else p.tout -= delta;
+      parts.set(id, p);
+    }
+  }
   return live(accounts)
     .sort((a, b) => a.order - b.order)
     .map((account) => {
-      const totalIncome = sum(
-        liveIncomes.filter((i) => i.accountId === account.id),
-        (i) => i.amount,
-      );
-      const totalExpenses = sum(
-        liveExpenses.filter((e) => e.accountId === account.id),
-        (e) => e.amount,
-      );
-      const transferIn = sum(
-        liveTransfers.filter((t) => t.toAccountId === account.id),
-        (t) => t.amount,
-      );
-      const transferOut = sum(
-        liveTransfers.filter((t) => t.fromAccountId === account.id),
-        (t) => t.amount,
-      );
+      const p = parts.get(account.id) ?? { inc: 0, exp: 0, tin: 0, tout: 0 };
       return {
         account,
-        totalIncome,
-        totalExpenses,
-        transferIn,
-        transferOut,
-        balance:
-          account.initialAmount + totalIncome - totalExpenses + transferIn - transferOut,
+        totalIncome: p.inc,
+        totalExpenses: p.exp,
+        transferIn: p.tin,
+        transferOut: p.tout,
+        balance: balances.get(account.id) ?? account.initialAmount,
       };
     });
 }
 
 /* ------------------------------ Credit cards ------------------------------ */
 
-/** Same Balance formula as buildAccountStatuses, capped to rows on or before a cutoff date — reconstructs what an account's balance was as of a past date, e.g. a credit card's last statement. */
-function balanceAsOf(
-  account: Account,
-  expenses: Expense[],
-  incomes: Income[],
-  transfers: Transfer[],
-  cutoff: ISODate,
-): Cents {
-  const upTo = <T extends { date: string }>(rows: T[]) => rows.filter((r) => r.date <= cutoff);
-  const totalIncome = sum(upTo(live(incomes).filter((i) => i.accountId === account.id)), (i) => i.amount);
-  const totalExpenses = sum(upTo(live(expenses).filter((e) => e.accountId === account.id)), (e) => e.amount);
-  const transferIn = sum(upTo(live(transfers).filter((t) => t.toAccountId === account.id)), (t) => t.amount);
-  const transferOut = sum(upTo(live(transfers).filter((t) => t.fromAccountId === account.id)), (t) => t.amount);
-  return account.initialAmount + totalIncome - totalExpenses + transferIn - transferOut;
+/** The account's movements, through the same accounting rules as its live balance. */
+function cardMovements(account: Account, expenses: Expense[], incomes: Income[], transfers: Transfer[]): Movement[] {
+  return buildMovements(
+    { accounts: [account], categories: [], incomeCategories: [], expenses, incomes, transfers },
+    account.currency,
+  ).filter((m) => m.effects.some(([id]) => id === account.id));
 }
+
+const effectOn = (m: Movement, accountId: string): Cents =>
+  m.effects.reduce((t, [id, d]) => (id === accountId ? t + d : t), 0);
 
 /** The real last day of a month, so a day-of-month setting like 31 degrades gracefully in a shorter month instead of overflowing into the next one. */
 function lastDayOf(year: number, month1to12: number): number {
@@ -270,18 +301,16 @@ export function creditCardStatus(
   if (account.statementDay) {
     lastStatementDate = lastOccurrence(today, account.statementDay);
     const cutoff = lastStatementDate;
-    const since = <T extends { date: string }>(rows: T[]) => rows.filter((r) => r.date > cutoff);
+    const moves = cardMovements(account, expenses, incomes, transfers);
+    const before = moves.filter((m) => m.date <= cutoff);
+    const after = moves.filter((m) => m.date > cutoff);
 
-    const balanceAtStatement = balanceAsOf(account, expenses, incomes, transfers, lastStatementDate);
+    const balanceAtStatement = account.initialAmount + before.reduce((t, m) => t + effectOn(m, account.id), 0);
     const billedAtStatement = Math.max(0, -balanceAtStatement);
-    const paidSinceStatement =
-      sum(since(live(transfers).filter((t) => t.toAccountId === account.id)), (t) => t.amount) -
-      sum(since(live(transfers).filter((t) => t.fromAccountId === account.id)), (t) => t.amount);
+    const paidSinceStatement = after.filter((m) => m.table === 'transfers').reduce((t, m) => t + effectOn(m, account.id), 0);
     statementBalance = Math.max(0, billedAtStatement - Math.max(0, paidSinceStatement));
 
-    const newCharges =
-      sum(since(live(expenses).filter((e) => e.accountId === account.id)), (e) => e.amount) -
-      sum(since(live(incomes).filter((i) => i.accountId === account.id)), (i) => i.amount);
+    const newCharges = -after.filter((m) => m.table !== 'transfers').reduce((t, m) => t + effectOn(m, account.id), 0);
     newSinceStatement = Math.max(0, newCharges);
 
     if (account.paymentDueDay) {
@@ -304,13 +333,25 @@ export function creditCardStatus(
 /* --------------------------------- Totals --------------------------------- */
 
 export interface MonthSummary {
+  /** Earned income only — see accounting.ts for the definition. */
   income: Cents;
+  /** Recognised spending: purchases, interest and fees in spending categories, net of refunds/rewards/reimbursements. */
   spent: Cents;
   budgeted: Cents;
-  /** budgeted − spent */
+  /** Budget usage in categories that HAVE a budget this month. */
+  budgetUsed: Cents;
+  /** budgeted − budgetUsed: what's left across budgeted categories (negative when over). */
   left: Cents;
   /** income − spent */
   net: Cents;
+  cashIn: Cents;
+  cashOut: Cents;
+  /** cashIn − cashOut: actual money in and out of cash accounts. */
+  netCash: Cents;
+  debtPayments: Cents;
+  savings: Cents;
+  /** Refunds, reimbursements and rewards received this month. */
+  credits: Cents;
   overspent: number;
   unbudgeted: number;
   /** The month immediately before, for the "vs last month" comparison on the dashboard — not shifted again if that month is itself incomplete or empty. */
@@ -326,24 +367,78 @@ export function monthSummary(
   month: ISOMonth,
   currency: string,
   homeCurrency: string,
+  ctx: LedgerContext = {},
 ): MonthSummary {
-  const scopedExpenses = filterByCurrency(live(expenses), accounts, currency, homeCurrency);
-  const scopedIncomes = filterByCurrency(live(incomes), accounts, currency, homeCurrency);
-  const spent = sum(inMonth(scopedExpenses, month), (e) => e.amount);
-  const income = sum(inMonth(scopedIncomes, month), (i) => i.amount);
-  const budgeted = sum(statuses, (s) => s.category.budgets[currency] ?? 0);
-  const prevMonth = shiftMonth(month, -1);
+  const movements = buildMovements(
+    {
+      accounts,
+      categories: ctx.categories ?? statuses.map((s) => s.category),
+      incomeCategories: ctx.incomeCategories ?? [],
+      expenses,
+      incomes,
+      transfers: ctx.transfers ?? [],
+    },
+    homeCurrency,
+  );
+  return monthSummaryFrom(statuses, movements, month, currency);
+}
+
+export function monthSummaryFrom(
+  statuses: CategoryStatus[],
+  movements: Movement[],
+  month: ISOMonth,
+  currency: string,
+): MonthSummary {
+  const t = totalsOf(scope(movements, currency, month));
+  const prev = totalsOf(scope(movements, currency, shiftMonth(month, -1)));
+  const budgetedStatuses = statuses.filter((s) => (s.category.budgets[currency] ?? 0) > 0);
+  const budgeted = sum(budgetedStatuses, (s) => s.category.budgets[currency] ?? 0);
+  const budgetUsed = sum(budgetedStatuses, (s) => s.expenseThisMonth);
   return {
-    income,
-    spent,
+    income: t.income,
+    spent: t.spending,
     budgeted,
-    left: budgeted - spent,
-    net: income - spent,
+    budgetUsed,
+    left: budgeted - budgetUsed,
+    net: t.net,
+    cashIn: t.cashIn,
+    cashOut: t.cashOut,
+    netCash: t.netCash,
+    debtPayments: t.debtPayments,
+    savings: t.savings,
+    credits: t.credits,
     overspent: statuses.filter((s) => s.state === 'over').length,
     unbudgeted: statuses.filter((s) => s.state === 'unbudgeted').length,
-    spentPrev: sum(inMonth(scopedExpenses, prevMonth), (e) => e.amount),
-    incomePrev: sum(inMonth(scopedIncomes, prevMonth), (i) => i.amount),
+    spentPrev: prev.spending,
+    incomePrev: prev.income,
   };
+}
+
+/** One Totals field per month for the `months` months ending at `endMonth`, oldest first. */
+export function monthlySeries(
+  movements: Movement[],
+  endMonth: ISOMonth,
+  months: number,
+  currency: string,
+  field: keyof Totals,
+): Cents[] {
+  const out: Cents[] = [];
+  for (let i = months - 1; i >= 0; i--) out.push(totalsOf(scope(movements, currency, shiftMonth(endMonth, -i)))[field]);
+  return out;
+}
+
+/** Spending rows for the trend charts: one pseudo-row per movement that changes spending, keyed by category. */
+export function spendingRows(movements: Movement[], currency: string) {
+  return movements
+    .filter((m) => m.currency === currency && m.spending !== 0)
+    .map((m) => ({ date: m.date, amount: m.spending, deleted: false, categoryId: m.categoryId }));
+}
+
+/** Earned-income rows for the trend charts, keyed by income source. */
+export function incomeRows(movements: Movement[], currency: string) {
+  return movements
+    .filter((m) => m.currency === currency && m.income !== 0)
+    .map((m) => ({ date: m.date, amount: m.income, deleted: false, sourceId: m.sourceId }));
 }
 
 /**
@@ -488,6 +583,26 @@ export function donutByCategory(
     const key = e.categoryId ?? 'none';
     totals.set(key, (totals.get(key) ?? 0) + e.amount);
   }
+  const slices = [...totals.entries()]
+    .map(([id, cents]) => ({
+      name: byId.get(id)?.name ?? 'Uncategorised',
+      value: cents / 100,
+      color: byId.get(id)?.color ?? '#9A9DA3',
+    }))
+    .filter((s) => s.value > 0)
+    .sort((a, b) => b.value - a.value);
+  return resolveDistinctColors(slices);
+}
+
+/** Donut slices from the accounting engine: net spending per category this month. */
+export function donutFrom(
+  categories: Category[],
+  movements: Movement[],
+  month: ISOMonth,
+  currency: string,
+): Array<{ name: string; value: number; color: string }> {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const totals = spendingByCategory(scope(movements, currency, month));
   const slices = [...totals.entries()]
     .map(([id, cents]) => ({
       name: byId.get(id)?.name ?? 'Uncategorised',

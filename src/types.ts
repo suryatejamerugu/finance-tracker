@@ -78,7 +78,24 @@ export interface Category extends Synced {
   icon: string;
   color: string;
   order: number;
+  /**
+   * What money in this category represents. Unset (every category created
+   * before this field existed) means 'spending'. Debt repayment and savings
+   * categories keep their budgets and usage, but their outflows are reported
+   * as debt payments / savings allocations rather than consumption spending.
+   */
+  kind?: CategoryKind;
+  /**
+   * Set only on an archived duplicate that was consolidated into another
+   * category. Kept (soft-deleted) rather than removed so any reference still
+   * pointing at this id — on another device that hasn't synced yet, or in an
+   * old backup — resolves to the surviving category instead of going orphan.
+   */
+  mergedInto?: string | null;
 }
+
+export const CATEGORY_KINDS = ['spending', 'debt', 'savings'] as const;
+export type CategoryKind = (typeof CATEGORY_KINDS)[number];
 
 /** Notion: Expenses. Title "Expense", plus the free-text "Text" field. */
 export interface Expense extends Synced {
@@ -88,6 +105,8 @@ export interface Expense extends Synced {
   accountId: string | null;
   categoryId: string | null;
   text: string;
+  /** Unset means an ordinary purchase. See lib/accounting.ts for how each kind is counted. */
+  kind?: ExpenseKind;
   /** Set when this row was logged from a recurring entry's "Log it" action — null for everything typed in by hand. Never written again after creation, so editing a recurring-derived row behaves exactly like editing any other. */
   recurringId?: string | null;
 }
@@ -104,12 +123,36 @@ export const DEFAULT_INCOME_CATEGORIES = [
   'Splitwise',
 ] as const;
 
+export const EXPENSE_KINDS = ['purchase', 'interest', 'fee', 'adjustment'] as const;
+export type ExpenseKind = (typeof EXPENSE_KINDS)[number];
+
+/**
+ * How money arriving under an income source (or a single income row) is
+ * counted. Only 'income' is earned income; refunds, reimbursements and
+ * rewards offset spending; the rest move balances without being income.
+ */
+export const INCOME_TREATMENTS = [
+  'income',
+  'refund',
+  'reimbursement',
+  'reward',
+  'transfer',
+  'loan',
+  'adjustment',
+  'credit_limit',
+] as const;
+export type IncomeTreatment = (typeof INCOME_TREATMENTS)[number];
+
 /** Notion: Income Sources. Like Categories, but for income — no budget field. */
 export interface IncomeCategory extends Synced {
   name: string;
   icon: string;
   color: string;
   order: number;
+  /** Unset: derived from the built-in default name, else 'income'. See accounting.sourceTreatment(). */
+  treatment?: IncomeTreatment;
+  /** See Category.mergedInto. */
+  mergedInto?: string | null;
 }
 
 export interface Income extends Synced {
@@ -118,6 +161,12 @@ export interface Income extends Synced {
   date: ISODate;
   accountId: string | null;
   sourceId: string | null;
+  /** An explicit per-row classification. Unset means "whatever its source's treatment is". */
+  kind?: IncomeTreatment;
+  /** The budget category a refund or reimbursement gives back to. */
+  categoryId?: string | null;
+  /** The expense this refunds, when known — its category is credited if categoryId is unset. */
+  refundOf?: string | null;
   /** See Expense.recurringId. */
   recurringId?: string | null;
 }
@@ -152,7 +201,27 @@ export interface Transfer extends Synced {
   date: ISODate;
   fromAccountId: string | null;
   toAccountId: string | null;
+  /** Unset means "derived from the two account types" (accounting.suggestTransferKind). */
+  kind?: TransferKind;
+  /** Loan repayments only: the part of `amount` that was interest. Unset = breakdown not specified. */
+  interest?: Cents | null;
+  /** Loan repayments only: the part of `amount` that was fees. */
+  fees?: Cents | null;
+  /** A payment that bounced or was reversed: kept for the record, no longer moves any balance. */
+  reversed?: boolean;
+  /** Optional budget category this counts toward (e.g. a "Loan Repayment" budget). */
+  categoryId?: string | null;
 }
+
+export const TRANSFER_KINDS = [
+  'transfer',
+  'card_payment',
+  'loan_repayment',
+  'loan_disbursement',
+  'cash_advance',
+  'credit_refund',
+] as const;
+export type TransferKind = (typeof TRANSFER_KINDS)[number];
 
 /**
  * A target, trackable two ways. Unlinked (`accountId: null`): "saved so

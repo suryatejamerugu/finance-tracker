@@ -15,7 +15,53 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+
+/* ---------------------------- Stable identities --------------------------- */
+// Mirrors src/lib/names.ts (tests/integrity.test.mjs checks they agree).
+// Every id this script writes is derived from the data itself, so importing
+// the same export twice — or restoring it on two devices — produces the SAME
+// rows instead of a second copy with fresh random ids. A category, source or
+// account also gets the same id the app would give it, so an import never
+// sits next to an equivalent default.
+
+export function normalizeName(raw) {
+  return (raw ?? '')
+    .normalize('NFKC')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function nameKey(raw) {
+  return normalizeName(raw).toLocaleLowerCase('en-US').replace(/\s*([/&+,-])\s*/g, '$1');
+}
+
+export function hash64(input) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c ^ (h1 >>> 7), 0x5bd1e995) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+export const stableId = (table, name) => `${table}-${hash64(nameKey(name))}`;
+
+/** Same content + same position among identical rows = same id, on every run. */
+function rowIdFactory(table) {
+  const seen = new Map();
+  return (parts) => {
+    const base = `${table}|${parts.join('|')}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${table}-${hash64(`${base}|${n}`)}`;
+  };
+}
 
 /* ------------------------------- CSV parsing ------------------------------ */
 
@@ -141,8 +187,12 @@ const PALETTE = [
 
 /* --------------------------------- Driver --------------------------------- */
 
-const args = process.argv.slice(2);
+const isCli = import.meta.url === `file://${process.argv[1]}`;
+const args = isCli ? process.argv.slice(2) : [];
 const dir = args.find((a) => !a.startsWith('--'));
+if (isCli) main();
+
+function main() {
 
 /**
  * Rows with no Date are skipped by default. That is safe for expenses and
@@ -212,11 +262,12 @@ const incomeCategories = new Map();
  * part of the name, not a separator.
  */
 function upsertAccount(name) {
-  const clean = (name || '').trim();
+  const clean = normalizeName(name || '');
   if (!clean) return null;
-  if (!accounts.has(clean)) {
-    accounts.set(clean, {
-      id: randomUUID(),
+  const key = nameKey(clean);
+  if (!accounts.has(key)) {
+    accounts.set(key, {
+      id: stableId('account', clean),
       name: clean,
       initialAmount: 0,
       color: PALETTE[accounts.size % PALETTE.length],
@@ -225,17 +276,18 @@ function upsertAccount(name) {
       deleted: false,
     });
   }
-  return accounts.get(clean);
+  return accounts.get(key);
 }
 
 const accountId = (name) => upsertAccount(name)?.id ?? null;
 
 function upsertCategory(name) {
-  const clean = (name || '').trim();
+  const clean = normalizeName(name || '');
   if (!clean) return null;
-  if (!categories.has(clean)) {
-    categories.set(clean, {
-      id: randomUUID(),
+  const key = nameKey(clean);
+  if (!categories.has(key)) {
+    categories.set(key, {
+      id: stableId('category', clean),
       name: clean,
       monthlyBudget: 0,
       color: PALETTE[categories.size % PALETTE.length],
@@ -244,17 +296,18 @@ function upsertCategory(name) {
       deleted: false,
     });
   }
-  return categories.get(clean);
+  return categories.get(key);
 }
 
 const categoryId = (name) => upsertCategory(name)?.id ?? null;
 
 function upsertIncomeCategory(name) {
-  const clean = (name || '').trim();
+  const clean = normalizeName(name || '');
   if (!clean) return null;
-  if (!incomeCategories.has(clean)) {
-    incomeCategories.set(clean, {
-      id: randomUUID(),
+  const key = nameKey(clean);
+  if (!incomeCategories.has(key)) {
+    incomeCategories.set(key, {
+      id: stableId('income-source', clean),
       name: clean,
       color: PALETTE[incomeCategories.size % PALETTE.length],
       order: incomeCategories.size,
@@ -262,7 +315,7 @@ function upsertIncomeCategory(name) {
       deleted: false,
     });
   }
-  return incomeCategories.get(clean);
+  return incomeCategories.get(key);
 }
 
 const incomeCategoryId = (name) => upsertIncomeCategory(name)?.id ?? null;
@@ -291,6 +344,9 @@ const expenses = [];
 const incomes = [];
 const transfers = [];
 const skipped = [];
+const expenseId = rowIdFactory('expense');
+const incomeId = rowIdFactory('income');
+const transferId = rowIdFactory('transfer');
 
 if (paths.expenses) {
   readTable(paths.expenses).forEach((r, i) => {
@@ -300,14 +356,18 @@ if (paths.expenses) {
       skipped.push(`Expenses line ${i + 2}: ${!date ? 'unreadable date' : 'zero or unreadable amount'}`);
       return;
     }
+    const name = pick(r, 'expense', 'name') || 'Expense';
+    const cId = categoryId(relationTitle(pick(r, 'category')));
+    const aId = accountId(relationTitle(pick(r, 'account')));
+    const text = pick(r, 'text', 'note');
     expenses.push({
-      id: randomUUID(),
-      name: pick(r, 'expense', 'name') || 'Expense',
+      id: expenseId([date, amount, nameKey(name), cId, aId, text]),
+      name,
       amount,
       date,
-      categoryId: categoryId(relationTitle(pick(r, 'category'))),
-      accountId: accountId(relationTitle(pick(r, 'account'))),
-      text: pick(r, 'text', 'note'),
+      categoryId: cId,
+      accountId: aId,
+      text,
       updatedAt: now,
       deleted: false,
     });
@@ -322,15 +382,18 @@ if (paths.incomes) {
       skipped.push(`Incomes line ${i + 2}: ${!date ? 'unreadable date' : 'zero or unreadable amount'}`);
       return;
     }
-    const raw = pick(r, 'source');
-    const matched = SOURCES.find((s) => s.toLowerCase() === raw.toLowerCase()) ?? raw;
+    const raw = relationTitle(pick(r, 'source'));
+    const matched = SOURCES.find((s) => nameKey(s) === nameKey(raw)) ?? raw;
+    const name = pick(r, 'income', 'name') || 'Income';
+    const aId = accountId(relationTitle(pick(r, 'accounts', 'account')));
+    const sId = incomeCategoryId(matched);
     incomes.push({
-      id: randomUUID(),
-      name: pick(r, 'income', 'name') || 'Income',
+      id: incomeId([date, amount, nameKey(name), aId, sId]),
+      name,
       amount,
       date,
-      accountId: accountId(relationTitle(pick(r, 'accounts', 'account'))),
-      sourceId: incomeCategoryId(matched),
+      accountId: aId,
+      sourceId: sId,
       updatedAt: now,
       deleted: false,
     });
@@ -345,13 +408,16 @@ if (paths.transfers) {
       skipped.push(`Transfers line ${i + 2}: ${!date ? 'unreadable date' : 'zero or unreadable amount'}`);
       return;
     }
+    const name = pick(r, 'transactions', 'name') || 'Transfer';
+    const from = accountId(relationTitle(pick(r, 'from account', 'from')));
+    const to = accountId(relationTitle(pick(r, 'to account', 'to')));
     transfers.push({
-      id: randomUUID(),
-      name: pick(r, 'transactions', 'name') || 'Transfer',
+      id: transferId([date, amount, nameKey(name), from, to]),
+      name,
       amount,
       date,
-      fromAccountId: accountId(relationTitle(pick(r, 'from account', 'from'))),
-      toAccountId: accountId(relationTitle(pick(r, 'to account', 'to'))),
+      fromAccountId: from,
+      toAccountId: to,
       updatedAt: now,
       deleted: false,
     });
@@ -407,3 +473,4 @@ console.error(
   '\nAll amounts imported as positive; direction comes from which table a row is in.' +
     '\nCheck a few account balances against Notion before you trust the totals.',
 );
+}

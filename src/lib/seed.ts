@@ -1,5 +1,5 @@
 import { db, DEFAULT_SETTINGS, LEGACY_SOURCE_COLORS } from './db';
-import { uid } from './money';
+import { stableId } from './names';
 import { guessDefaultCurrency } from './currency';
 import { guessIncomeIcon } from './iconGuess';
 import { DEFAULT_INCOME_CATEGORIES } from '../types';
@@ -27,6 +27,9 @@ const ACCOUNTS: Array<[string, number, string, AccountType]> = [
   ['Credit Card', 0, '#C0654B', 'credit_card'],
 ];
 
+/** Older than any real edit, so a seeded default always loses a sync conflict. */
+export const SEED_TIMESTAMP = 1;
+
 export async function seedIfEmpty(): Promise<void> {
   // A transaction, not a bare check-then-write: React StrictMode (and a fast
   // double-click of "reload") invokes this twice concurrently in dev, and
@@ -36,13 +39,20 @@ export async function seedIfEmpty(): Promise<void> {
   await db.transaction('rw', db.categories, db.accounts, db.incomeCategories, db.settings, async () => {
     if ((await db.categories.count()) > 0 || (await db.accounts.count()) > 0) return;
 
-    const now = Date.now();
+    // Seeded rows get name-derived ids and the oldest possible timestamp.
+    // The id makes the same default created on two devices (each opened
+    // before connecting Drive) the SAME row, so sync can't turn it into two
+    // — the root cause of the duplicate default categories and income
+    // sources. The timestamp makes any real version of that row, including
+    // a deletion made on another device, win the merge: a default you
+    // deleted is never resurrected by a fresh device's seed.
+    const now = SEED_TIMESTAMP;
     // Guessed from the browser's locale, not asked — a brand-new install from
     // India should see INR from the first screen, not have to go find the
     // setting and change it away from a hardcoded USD.
     const currency = guessDefaultCurrency();
     const categories: Category[] = CATEGORIES.map(([name, budget, color, icon], order) => ({
-      id: uid(),
+      id: stableId('category', name),
       name,
       budgets: budget > 0 ? { [currency]: Math.round(budget * 100) } : {},
       icon,
@@ -52,7 +62,7 @@ export async function seedIfEmpty(): Promise<void> {
       deleted: false,
     }));
     const accounts: Account[] = ACCOUNTS.map(([name, initial, color, type], order) => ({
-      id: uid(),
+      id: stableId('account', name),
       name,
       initialAmount: Math.round(initial * 100),
       currency,
@@ -66,7 +76,7 @@ export async function seedIfEmpty(): Promise<void> {
       deleted: false,
     }));
     const incomeCategories: IncomeCategory[] = DEFAULT_INCOME_CATEGORIES.map((name, order) => ({
-      id: uid(),
+      id: stableId('income-source', name),
       name,
       icon: guessIncomeIcon(name),
       color: LEGACY_SOURCE_COLORS[name] ?? '#9A9DA3',
@@ -78,6 +88,6 @@ export async function seedIfEmpty(): Promise<void> {
     await db.categories.bulkPut(categories);
     await db.accounts.bulkPut(accounts);
     await db.incomeCategories.bulkPut(incomeCategories);
-    await db.settings.put({ ...DEFAULT_SETTINGS, currency, updatedAt: now });
+    await db.settings.put({ ...DEFAULT_SETTINGS, currency, updatedAt: SEED_TIMESTAMP });
   });
 }

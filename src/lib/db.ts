@@ -14,8 +14,9 @@ import {
   type Snapshot,
   type Transfer,
 } from '../types';
-import { uid } from './money';
 import { suggestedColor } from './colors';
+import { nameKey, stableId } from './names';
+import { mergeRows, retireSeededCopies } from './merge';
 import { guessAccountType, guessCategoryIcon, guessIncomeIcon } from './iconGuess';
 
 /**
@@ -36,7 +37,24 @@ export const LEGACY_SOURCE_COLORS: Record<string, string> = {
   Splitwise: '#8A6A4F',
 };
 
+/**
+ * A full local copy of the data taken right before a repair runs. Lives
+ * only in this browser (never synced, never uploaded) and is what "Undo
+ * repair" restores from.
+ */
+export interface RepairBackup {
+  id: string;
+  createdAt: number;
+  label: string;
+  snapshot: Snapshot;
+  /** `table:id` of rows the repair created, so undo can archive them again. */
+  createdIds: string[];
+  applied: boolean;
+  log: string[];
+}
+
 class LedgerDB extends Dexie {
+  repairBackups!: EntityTable<RepairBackup, 'id'>;
   accounts!: EntityTable<Account, 'id'>;
   categories!: EntityTable<Category, 'id'>;
   incomeCategories!: EntityTable<IncomeCategory, 'id'>;
@@ -90,7 +108,9 @@ class LedgerDB extends Dexie {
 
         const idByName = new Map<string, string>();
         const categories: IncomeCategory[] = [...names].map((name, order) => {
-          const id = uid();
+          // Name-derived (not random) so two devices upgrading separately
+          // create the SAME source row rather than two that sync side by side.
+          const id = stableId('income-source', name);
           idByName.set(name, id);
           return {
             id,
@@ -202,6 +222,12 @@ class LedgerDB extends Dexie {
           if (row.accountId === undefined) row.accountId = null;
         });
     });
+
+    // v10: a local-only table of pre-repair backups. Every new field added
+    // alongside it (kind, mergedInto, treatment, refundOf, interest, fees,
+    // reversed) is optional, so existing rows need no migration and are
+    // never rewritten just because the app updated.
+    this.version(10).stores({ repairBackups: 'id, createdAt' });
   }
 }
 
@@ -255,25 +281,6 @@ export async function buildSnapshot(): Promise<Snapshot> {
   };
 }
 
-type Versioned = { id: string; updatedAt: number };
-
-/**
- * Last-write-wins per row, not per file.
- *
- * The naive Drive sync overwrites the whole blob, so logging lunch on your
- * phone while the laptop tab is open loses one of them. Merging row by row
- * means the loser of a conflict is one edited field, not a day of entries.
- */
-function mergeRows<T extends Versioned>(local: T[], remote: T[]): T[] {
-  const byId = new Map<string, T>();
-  for (const row of local) byId.set(row.id, row);
-  for (const row of remote) {
-    const existing = byId.get(row.id);
-    if (!existing || row.updatedAt > existing.updatedAt) byId.set(row.id, row);
-  }
-  return [...byId.values()];
-}
-
 /**
  * A snapshot written by a pre-v3 build (an older Drive backup, or a backup
  * file saved before this update) still has `income.source` strings instead
@@ -286,7 +293,7 @@ function normalizeIncomes(
   incomes: unknown[],
   localCategories: IncomeCategory[],
 ): { incomes: Income[]; newCategories: IncomeCategory[] } {
-  const byName = new Map(localCategories.map((c) => [c.name.toLowerCase(), c.id]));
+  const byName = new Map(localCategories.filter((c) => !c.deleted).map((c) => [nameKey(c.name), c.id]));
   const newCategories: IncomeCategory[] = [];
   const now = Date.now();
   let order = localCategories.length;
@@ -296,10 +303,10 @@ function normalizeIncomes(
     const { source, ...rest } = row;
     let sourceId: string | null = null;
     if (source) {
-      const key = source.toLowerCase();
+      const key = nameKey(source);
       sourceId = byName.get(key) ?? null;
       if (!sourceId) {
-        sourceId = uid();
+        sourceId = stableId('income-source', source);
         byName.set(key, sourceId);
         newCategories.push({
           id: sourceId,
@@ -396,43 +403,84 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
   const remoteCategories = normalizeCategories(remote.categories ?? [], homeCurrency);
   const remoteIncomeCategories = normalizeIncomeCategories(remote.incomeCategories ?? []);
 
+  const merged = {
+    accounts: mergeRows(local.accounts, remoteAccounts),
+    categories: mergeRows(local.categories, remoteCategories),
+    incomeCategories: mergeRows([...local.incomeCategories, ...newCategories], remoteIncomeCategories),
+    expenses: mergeRows(local.expenses, remote.expenses ?? []),
+    incomes: mergeRows(local.incomes, remoteIncomes),
+    transfers: mergeRows(local.transfers, remote.transfers ?? []),
+    savingsGoals: mergeRows(local.savingsGoals, normalizeSavingsGoals(remote.savingsGoals ?? [])),
+    recurringEntries: mergeRows(local.recurringEntries, remote.recurringEntries ?? []),
+  };
+  // A device that seeded its defaults before its first sync brings
+  // untouched copies of rows the user already has. Archive those copies
+  // into the real rows instead of letting them show up as duplicates.
+  const cleanup = retireSeededCopies(merged);
+
   await db.transaction('rw', TABLES.map((t) => db[t]), async () => {
-    await db.accounts.bulkPut(mergeRows(local.accounts, remoteAccounts));
-    await db.categories.bulkPut(mergeRows(local.categories, remoteCategories));
-    await db.incomeCategories.bulkPut(
-      mergeRows([...local.incomeCategories, ...newCategories], remoteIncomeCategories),
-    );
-    await db.expenses.bulkPut(mergeRows(local.expenses, remote.expenses ?? []));
-    await db.incomes.bulkPut(mergeRows(local.incomes, remoteIncomes));
-    await db.transfers.bulkPut(mergeRows(local.transfers, remote.transfers ?? []));
-    await db.savingsGoals.bulkPut(
-      mergeRows(local.savingsGoals, normalizeSavingsGoals(remote.savingsGoals ?? [])),
-    );
-    await db.recurringEntries.bulkPut(mergeRows(local.recurringEntries, remote.recurringEntries ?? []));
+    await db.accounts.bulkPut(overlay(merged.accounts, cleanup.accounts));
+    await db.categories.bulkPut(overlay(merged.categories, cleanup.categories));
+    await db.incomeCategories.bulkPut(overlay(merged.incomeCategories, cleanup.incomeCategories));
+    await db.expenses.bulkPut(merged.expenses);
+    await db.incomes.bulkPut(merged.incomes);
+    await db.transfers.bulkPut(merged.transfers);
+    await db.savingsGoals.bulkPut(merged.savingsGoals);
+    await db.recurringEntries.bulkPut(merged.recurringEntries);
     if (remote.settings && remote.settings.updatedAt > local.settings.updatedAt) {
       await db.settings.put(remote.settings);
     }
   });
 }
 
-/** Replace local data outright. Used by file import, where the user chose to. */
+function overlay<T extends { id: string }>(rows: T[], changed: T[]): T[] {
+  if (!changed.length) return rows;
+  const byId = new Map(changed.map((r) => [r.id, r]));
+  return rows.map((r) => byId.get(r.id) ?? r);
+}
+
+/**
+ * Replace local data with a backup file's contents. Used by file import,
+ * where the user chose to.
+ *
+ * This used to clear the tables and write the file's rows as they were.
+ * With Drive sync on, that silently undid itself: the very next sync merged
+ * every row the restore had "removed" straight back in from Drive (they
+ * were still there, with newer timestamps than the file's), which is how a
+ * restored Notion import ended up alongside the default categories it was
+ * meant to replace. Now a restore is authoritative everywhere:
+ *  - every row from the file is written with a fresh timestamp, so it wins
+ *    over older copies on other devices, and
+ *  - every row that existed here but isn't in the file is kept as a
+ *    deletion marker (soft-deleted), so sync propagates the removal instead
+ *    of resurrecting it.
+ */
 export async function replaceWithSnapshot(snap: Snapshot): Promise<void> {
   const homeCurrency = snap.settings?.currency ?? DEFAULT_SETTINGS.currency;
   const { incomes, newCategories } = normalizeIncomes(snap.incomes ?? [], snap.incomeCategories ?? []);
-  const accounts = normalizeAccounts(snap.accounts ?? [], homeCurrency);
-  const categories = normalizeCategories(snap.categories ?? [], homeCurrency);
-  const incomeCategories = normalizeIncomeCategories([...(snap.incomeCategories ?? []), ...newCategories]);
+  const incoming: Record<(typeof TABLES)[number], Array<{ id: string; updatedAt: number; deleted?: boolean }>> = {
+    accounts: normalizeAccounts(snap.accounts ?? [], homeCurrency),
+    categories: normalizeCategories(snap.categories ?? [], homeCurrency),
+    incomeCategories: normalizeIncomeCategories([...(snap.incomeCategories ?? []), ...newCategories]),
+    expenses: snap.expenses ?? [],
+    incomes,
+    transfers: snap.transfers ?? [],
+    savingsGoals: normalizeSavingsGoals(snap.savingsGoals ?? []),
+    recurringEntries: snap.recurringEntries ?? [],
+    settings: [],
+  };
+  const now = Date.now();
   await db.transaction('rw', TABLES.map((t) => db[t]), async () => {
-    await Promise.all(TABLES.map((t) => db[t].clear()));
-    await db.accounts.bulkPut(accounts);
-    await db.categories.bulkPut(categories);
-    await db.incomeCategories.bulkPut(incomeCategories);
-    await db.expenses.bulkPut(snap.expenses ?? []);
-    await db.incomes.bulkPut(incomes);
-    await db.transfers.bulkPut(snap.transfers ?? []);
-    await db.savingsGoals.bulkPut(normalizeSavingsGoals(snap.savingsGoals ?? []));
-    await db.recurringEntries.bulkPut(snap.recurringEntries ?? []);
-    await db.settings.put(snap.settings ?? DEFAULT_SETTINGS);
+    for (const t of TABLES) {
+      if (t === 'settings') continue;
+      const table = db[t] as unknown as { toArray: () => Promise<Array<{ id: string; deleted: boolean }>>; bulkPut: (rows: unknown[]) => Promise<unknown>; clear: () => Promise<void> };
+      const existing = await table.toArray();
+      const keep = new Set(incoming[t].map((r) => r.id));
+      const tombstones = existing.filter((r) => !keep.has(r.id)).map((r) => ({ ...r, deleted: true, updatedAt: now }));
+      await table.clear();
+      await table.bulkPut([...incoming[t].map((r) => ({ ...r, updatedAt: now })), ...tombstones]);
+    }
+    await db.settings.put({ ...(snap.settings ?? DEFAULT_SETTINGS), updatedAt: now });
   });
 }
 
