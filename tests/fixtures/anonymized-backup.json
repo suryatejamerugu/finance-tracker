@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 9,
+  "exportedAt": 0,
+  "savingsGoals": [],
+  "recurringEntries": [],
+  "settings": {
+    "id": "settings",
+    "currency": "USD",
+    "updatedAt": 1,
+    "deleted": false
+  },
+  "accounts": [
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "bank",
+      "name": "Bank A Checking",
+      "type": "checking",
+      "currency": "USD",
+      "initialAmount": 250000,
+      "color": "#888",
+      "order": 0,
+      "creditLimit": null,
+      "statementDay": null,
+      "paymentDueDay": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "card",
+      "name": "Card A",
+      "type": "credit_card",
+      "currency": "USD",
+      "initialAmount": 0,
+      "color": "#888",
+      "order": 0,
+      "creditLimit": 500000,
+      "statementDay": null,
+      "paymentDueDay": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "nre",
+      "name": "Bank B NRE",
+      "type": "nre",
+      "currency": "INR",
+      "initialAmount": 5000000,
+      "color": "#888",
+      "order": 0,
+      "creditLimit": null,
+      "statementDay": null,
+      "paymentDueDay": null
+    }
+  ],
+  "categories": [
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "category-44c895864d6ca0a6",
+      "name": "Health & Self Care",
+      "budgets": {
+        "USD": 10000
+      },
+      "icon": "tag",
+      "color": "#888",
+      "order": 0
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-health",
+      "name": "Health & Self Care",
+      "budgets": {
+        "USD": 10000
+      },
+      "icon": "tag",
+      "color": "#888",
+      "order": 9
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "category-6a5f9564483c49ab",
+      "name": "Groceries",
+      "budgets": {
+        "USD": 30000
+      },
+      "icon": "tag",
+      "color": "#888",
+      "order": 1
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-groc",
+      "name": "groceries",
+      "budgets": {
+        "USD": 30000
+      },
+      "icon": "tag",
+      "color": "#888",
+      "order": 10
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "dine-1",
+      "name": "Dining Out/Coffee",
+      "budgets": {
+        "USD": 5000
+      },
+      "icon": "tag",
+      "color": "#888",
+      "order": 2
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "dine-2",
+      "name": "Dining Out / Coffee",
+      "budgets": {
+        "USD": 7500
+      },
+      "icon": "tag",
+      "color": "#888",
+      "order": 11
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": true,
+      "id": "old-pets",
+      "name": "Pets",
+      "budgets": {},
+      "icon": "tag",
+      "color": "#888",
+      "order": 12
+    }
+  ],
+  "incomeCategories": [
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-5e3d73430293b718",
+      "name": "Salary",
+      "icon": "tag",
+      "color": "#888",
+      "order": 0
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-cb864d6ec2b05425",
+      "name": "Money Transfer",
+      "icon": "tag",
+      "color": "#888",
+      "order": 1
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-f56ae0e19a32002e",
+      "name": "Debt Repayment",
+      "icon": "tag",
+      "color": "#888",
+      "order": 2
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-2b5f0c983800805b",
+      "name": "Credit Rewards",
+      "icon": "tag",
+      "color": "#888",
+      "order": 3
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-2f39beb8a3cf639b",
+      "name": "Return / Refund Credits",
+      "icon": "tag",
+      "color": "#888",
+      "order": 4
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-89c8c2fa2bcc9059",
+      "name": "Dividend",
+      "icon": "tag",
+      "color": "#888",
+      "order": 5
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-184089d35b74889e",
+      "name": "Credit Limit Increased",
+      "icon": "tag",
+      "color": "#888",
+      "order": 6
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "income-source-691e9c03d294f896",
+      "name": "Splitwise",
+      "icon": "tag",
+      "color": "#888",
+      "order": 7
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-0",
+      "name": "Salary",
+      "icon": "tag",
+      "color": "#888",
+      "order": 20
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-1",
+      "name": "Money Transfer",
+      "icon": "tag",
+      "color": "#888",
+      "order": 21
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-2",
+      "name": "Debt Repayment",
+      "icon": "tag",
+      "color": "#888",
+      "order": 22
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-3",
+      "name": "Credit Rewards",
+      "icon": "tag",
+      "color": "#888",
+      "order": 23
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-4",
+      "name": "Return / Refund Credits",
+      "icon": "tag",
+      "color": "#888",
+      "order": 24
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-5",
+      "name": "Dividend",
+      "icon": "tag",
+      "color": "#888",
+      "order": 25
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-6",
+      "name": "Credit Limit Increased",
+      "icon": "tag",
+      "color": "#888",
+      "order": 26
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "devB-src-7",
+      "name": "Splitwise",
+      "icon": "tag",
+      "color": "#888",
+      "order": 27
+    }
+  ],
+  "expenses": [
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e1",
+      "name": "Pharmacy",
+      "date": "2026-12-03",
+      "amount": 4085,
+      "categoryId": "category-44c895864d6ca0a6",
+      "accountId": "card",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e2",
+      "name": "Gym pass",
+      "date": "2026-12-09",
+      "amount": 5000,
+      "categoryId": "category-44c895864d6ca0a6",
+      "accountId": "card",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e3",
+      "name": "Vitamins",
+      "date": "2026-12-11",
+      "amount": 2913,
+      "categoryId": "devB-health",
+      "accountId": "card",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e4",
+      "name": "Market",
+      "date": "2026-12-05",
+      "amount": 6420,
+      "categoryId": "devB-groc",
+      "accountId": "card",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e5",
+      "name": "Cafe",
+      "date": "2026-12-06",
+      "amount": 850,
+      "categoryId": "dine-2",
+      "accountId": "card",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e6",
+      "name": "Vet",
+      "date": "2026-11-20",
+      "amount": 12000,
+      "categoryId": "old-pets",
+      "accountId": "card",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e7",
+      "name": "Card payment",
+      "date": "2026-12-15",
+      "amount": 20000,
+      "categoryId": null,
+      "accountId": "bank",
+      "text": "",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "e8",
+      "name": "Grocer IN",
+      "date": "2026-12-07",
+      "amount": 150000,
+      "categoryId": "category-6a5f9564483c49ab",
+      "accountId": "nre",
+      "text": "",
+      "recurringId": null
+    }
+  ],
+  "incomes": [
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "i1",
+      "name": "Paycheck",
+      "date": "2026-12-01",
+      "amount": 400000,
+      "accountId": "bank",
+      "sourceId": "devB-src-0",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "i2",
+      "name": "Card payment received",
+      "date": "2026-12-15",
+      "amount": 20000,
+      "accountId": "card",
+      "sourceId": "devB-src-1",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "i3",
+      "name": "Limit increase",
+      "date": "2026-12-10",
+      "amount": 200000,
+      "accountId": "card",
+      "sourceId": "income-source-184089d35b74889e",
+      "recurringId": null
+    },
+    {
+      "updatedAt": 1000,
+      "deleted": false,
+      "id": "i4",
+      "name": "Splitwise settle",
+      "date": "2026-12-12",
+      "amount": 3000,
+      "accountId": "bank",
+      "sourceId": "devB-src-7",
+      "recurringId": null
+    }
+  ],
+  "transfers": []
+}

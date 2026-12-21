@@ -261,4 +261,18 @@ eq('everything approved: nothing left but review-only items', integ.buildRepairP
   eq('other ready groups still merge', skipped.log.some((l) => l.includes('Groceries')), true);
 }
 
+{
+  // The CLI dry run is read-only and reproduces the reported pattern on the anonymised backup.
+  const { execFileSync } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const file = resolve(here, 'fixtures/anonymized-backup.json');
+  const before = readFileSync(file, 'utf8');
+  const md = execFileSync('node', [resolve(here, '../scripts/integrity-report.mjs'), file], { encoding: 'utf8' });
+  eq('CLI report says nothing was changed', md.includes('Nothing has been changed'), true);
+  eq('CLI report finds the split Health & Self Care ($90.85 + $29.13 = $119.98)', md.includes('After merge: 2026-12 $119.98'), true);
+  eq('CLI report keeps one $100 budget, never $200', md.includes('Budget after merge: $100.00') && !md.includes('$200.00 budget'), true);
+  eq('CLI report never prints negative zero', md.includes('-$0.00'), false);
+  eq('CLI leaves the backup file untouched', readFileSync(file, 'utf8'), before);
+}
+
 process.exit(done() ? 1 : 0);

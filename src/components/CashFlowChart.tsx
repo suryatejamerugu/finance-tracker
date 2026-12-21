@@ -32,7 +32,7 @@ export function CashFlowChart({
     <SpatialCard aria-labelledby="cashflow-title" className="mb-5 p-5 sm:p-6">
       <CardHeader
         id="cashflow-title"
-        eyebrow="Cash flow"
+        eyebrow="Over time"
         title="Income vs spending"
         action={
           <span className="flex items-center gap-3 text-[11.5px] text-muted">

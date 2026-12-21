@@ -108,10 +108,24 @@ export function About() {
           <strong className="text-ink">Categories</strong> link above the Income trend chart on the{' '}
           <strong className="text-ink">Reports</strong> page.
         </p>
+        <p>
+          Not every deposit is income. The <strong className="text-ink">Counts as</strong> field says what a deposit really is: earned
+          income (salary, dividends), a refund or statement credit, a reimbursement (Splitwise, a friend paying you back), a reward or
+          cashback, money moved from yourself, borrowed money, a balance correction, or a credit-limit change. Each source has a default
+          (set it per source in Categories), and you can override it on any single entry. Refunds, reimbursements and rewards lower your
+          spending instead of inflating your income — link a refund to the purchase it reverses and it comes off that purchase's
+          category.
+        </p>
       </Section>
 
       <Section title="Transfer money">
-        <p>A transfer moves money between two of your own accounts — it's never counted as spending or income.</p>
+        <p>
+          A transfer moves money between two of your own accounts — it's never counted as spending or income. The form suggests
+          what kind of move it is from the two account types — between bank accounts it's an internal transfer, into a credit card
+          it's a card payment, into a loan it's a loan payment, out of a loan it's loan proceeds — and asks you when it can't tell
+          (money from a card into a bank account could be a cash advance or a refund of a card credit). Before you save it shows
+          each account's balance before and after.
+        </p>
         <Steps>
           <li>
             Click <Kbd>New transfer</Kbd>.
@@ -129,7 +143,11 @@ export function About() {
         </p>
         <p>
           Paying off a credit card works the same way: a transfer from your bank account to the
-          card account. See <strong className="text-ink">Understand credit-card balances</strong>{' '}
+          card account. The purchases were already counted as spending when you made them, so the
+          payment isn't counted again — it only lowers your bank balance and what you owe. A loan
+          payment can be split into principal and interest: the principal reduces the loan, and the
+          interest (plus any fees) counts as spending. Leave the split empty if you don't know it — the
+          app never guesses. See <strong className="text-ink">Understand credit-card balances</strong>{' '}
           below for what that does to the numbers.
         </p>
       </Section>
@@ -160,6 +178,20 @@ export function About() {
           indistinguishable in a chart even if they somehow share a stored color; the charts
           resolve that automatically. A budget is per currency, too: the same "Dining Out"
           category can carry a separate number for each currency you spend in.
+        </p>
+        <p>
+          To change the order of the capsules, click <Kbd>Reorder</Kbd> on the Budget card, drag
+          the cards where you want them (on a phone, press and hold a card first; with a keyboard,
+          Tab to a card, Space to pick it up, arrow keys to move, Space to drop) and click{' '}
+          <Kbd>Done</Kbd>. The order is saved, synced, and the same every month; new categories are
+          added at the end. Income sources reorder the same way from their drag handles in Categories.
+        </p>
+        <p>
+          A category's type can be <em>Spending</em>, <em>Debt repayment</em> or{' '}
+          <em>Savings &amp; investing</em> (set it in Categories). Debt and savings categories can carry
+          a budget, but their amounts are shown as debt paid and money saved rather than as spending.
+          Category names are unique: "Health &amp; Self Care", "health & self care" and "Health&amp;Self
+          Care" are the same category, so the app won't create a second one.
         </p>
       </Section>
 
@@ -210,6 +242,29 @@ export function About() {
           <em>"Owed/available not matching your card? Set what you owe right now"</em> — type the
           actual balance from your bank's app, and everything recalculates from there. It doesn't
           touch any past expense, income, or transfer.
+        </p>
+      </Section>
+
+      <Section title="How income and spending are counted">
+        <p>
+          <strong className="text-ink">Income</strong> is money you earned — salary, dividends, interest
+          you received. Transfers between your own accounts, credit-card payments, borrowed money,
+          credit-limit increases, refunds, reimbursements and rewards are not income.
+        </p>
+        <p>
+          <strong className="text-ink">Spending</strong> is what you bought or were charged — on any
+          account, including credit cards, counted on the day of the purchase — minus refunds,
+          reimbursements and rewards received that month (a refund lowers spending in the month it
+          arrives, even when the purchase was in an earlier month). Card payments, internal transfers
+          and loan principal are not spending; loan interest and fees are.
+        </p>
+        <p>
+          The hero number on the overview is <strong className="text-ink">Income − spending</strong>.
+          It's different from <strong className="text-ink">net cash</strong> — what actually came into
+          and went out of your bank and cash accounts. Buy $500 on a card in December and pay the card
+          in January: December shows $500 of spending and no cash out; January shows no spending and
+          $500 of cash out as a debt payment. Budget remaining only looks at categories that have a
+          budget.
         </p>
       </Section>
 
@@ -305,6 +360,15 @@ export function About() {
           may need to be added as an approved tester first; the sync badge in the top bar will tell
           you plainly whether Drive backup is even configured for this deployment ("Saved on this
           device" means it isn't).
+        </p>
+        <p>
+          <strong className="text-ink">Check data health</strong>, in the same place, looks for
+          duplicate categories or income sources (for example the same category created on two
+          devices), transactions left pointing at a deleted category, and entries worth a second look
+          (a credit-limit increase logged as income, a card payment logged as an expense plus an
+          income). It's a dry run with a downloadable report; nothing changes until you tick what you
+          want and press Apply. A full backup is saved on the device first, duplicates are archived
+          rather than deleted, and any repair can be undone from the same screen.
         </p>
         <p>
           None of this is required. Everything works fully offline, forever, without ever signing

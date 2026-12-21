@@ -65,7 +65,7 @@ export function exportMonthPdf(opts: {
   doc.setFontSize(10);
   doc.setTextColor(110);
   doc.text(
-    `Income ${money(summary.income)}   Spent ${money(summary.spent)}   Net ${formatMoney(summary.net, { currency, locale, signed: true })}`,
+    `Income ${money(summary.income)}   Spending ${money(summary.spent)}   Income - spending ${formatMoney(summary.net, { currency, locale, signed: true })}`,
     14,
     headerY,
   );
@@ -126,17 +126,19 @@ export function exportLedgerPdf(opts: {
   const { title, locale, entries, userLabel, criteria } = opts;
   const doc = new jsPDF() as DocWithTable;
 
-  const byCurrency = new Map<string, { income: number; expense: number }>();
+  // Income and spending follow lib/accounting.ts, so transfers, card payments
+  // and borrowed money are not counted as "in", and refunds reduce spending.
+  const byCurrency = new Map<string, { income: number; spending: number }>();
   for (const e of entries) {
-    const bucket = byCurrency.get(e.currency) ?? { income: 0, expense: 0 };
-    if (e.amount > 0) bucket.income += e.amount;
-    else bucket.expense += e.amount;
+    const bucket = byCurrency.get(e.currency) ?? { income: 0, spending: 0 };
+    bucket.income += e.income;
+    bucket.spending += e.spending;
     byCurrency.set(e.currency, bucket);
   }
   const summaryLine = [...byCurrency.entries()]
     .map(([cur, b]) => {
       const m = (c: number) => formatMoney(c, { currency: cur, locale });
-      return `${cur} — In ${m(b.income)}  Out ${m(Math.abs(b.expense))}  Net ${formatMoney(b.income + b.expense, { currency: cur, locale, signed: true })}`;
+      return `${cur} — Income ${m(b.income)}  Spending ${m(b.spending)}  Income - spending ${formatMoney(b.income - b.spending, { currency: cur, locale, signed: true })}`;
     })
     .join('   |   ');
 

@@ -919,7 +919,7 @@ export function applyRepairPlan(
 
 const money = (c: Cents, cur: string) => {
   try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, minimumFractionDigits: 2 }).format(c / 100);
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, minimumFractionDigits: 2 }).format((c || 0) / 100 + 0);
   } catch {
     return `${(c / 100).toFixed(2)} ${cur}`;
   }

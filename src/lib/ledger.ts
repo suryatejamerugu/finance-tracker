@@ -39,6 +39,9 @@ export interface LedgerEntry {
   classification: string;
   /** A transfer kept for the record but reversed — it no longer moves any balance. */
   reversed: boolean;
+  /** What this row adds to earned income and to spending under lib/accounting.ts (refunds subtract from spending). */
+  income: Cents;
+  spending: Cents;
 }
 
 export function buildLedger(
@@ -61,7 +64,7 @@ export function buildLedger(
   const classify = (table: string, id: string, fallback: MovementKind) => {
     const m = moves.get(`${table}:${id}`);
     const kind = m?.kind ?? fallback;
-    return { kind, classification: MOVEMENT_LABELS[kind], reversed: !!m?.reversed };
+    return { kind, classification: MOVEMENT_LABELS[kind], reversed: !!m?.reversed, income: m?.income ?? 0, spending: m?.spending ?? 0 };
   };
   const catById = new Map(categories.map((c) => [c.id, c]));
   const catName = new Map(categories.map((c) => [c.id, c.name]));
