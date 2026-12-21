@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "import:notion": "node scripts/notion-import.mjs",
     "integrity:report": "node scripts/integrity-report.mjs",
+    "brand": "node scripts/build-brand.mjs",
     "test": "node tests/logic.test.mjs && node tests/accounting.test.mjs && node tests/integrity.test.mjs"
   },
   "dependencies": {
