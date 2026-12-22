@@ -72,7 +72,11 @@ function Cell({
  */
 export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const [month, setMonth] = useState(currentMonth());
-  const [modal, setModal] = useState<{ kind: AddKind; editing?: EditingRow } | null>(null);
+  const [modal, setModal] = useState<{ kind: AddKind; editing?: EditingRow; toAccountId?: string } | null>(null);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [goalRequest, setGoalRequest] = useState(0);
+  const [recurringRequest, setRecurringRequest] = useState(0);
+  const [reconcileRequest, setReconcileRequest] = useState<{ accountId: string | null; n: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [dismissedOverspent, setDismissedOverspent] = useState<string | null>(null);
@@ -81,10 +85,25 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
 
   useScrollSpy();
   useCommandHandler((cmd) => {
-    if (cmd.type === 'add') setModal({ kind: cmd.kind });
+    if (cmd.type === 'add') setModal({ kind: cmd.kind, toAccountId: cmd.toAccountId });
     else if (cmd.type === 'categories') setCategoriesOpen(true);
-    else if (cmd.type === 'history') setHistoryOpen(true);
-    else scrollToSection(cmd.id);
+    else if (cmd.type === 'history') {
+      setHistoryQuery(cmd.query ?? '');
+      setHistoryOpen(true);
+    } else if (cmd.type === 'new-goal') {
+      scrollToSection('goals');
+      setGoalRequest((n) => n + 1);
+    } else if (cmd.type === 'new-recurring') {
+      scrollToSection('bills');
+      setRecurringRequest((n) => n + 1);
+    } else if (cmd.type === 'edit') {
+      void db[cmd.table].get(cmd.id).then((row) => {
+        if (row && !row.deleted) setModal({ kind: cmd.table === 'expenses' ? 'expense' : cmd.table === 'incomes' ? 'income' : 'transfer', editing: row });
+      });
+    } else if (cmd.type === 'reconcile') {
+      scrollToSection('wallet');
+      setReconcileRequest({ accountId: cmd.accountId ?? null, n: Date.now() });
+    } else if (cmd.type === 'section') scrollToSection(cmd.id);
   });
 
   function setLens(c: string) {
@@ -254,6 +273,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             onChanged={onChanged}
             compact
             hideBalances={hideBalances}
+            createRequest={recurringRequest}
           />
         </Cell>
 
@@ -278,6 +298,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             goalsByAccount={goalsByAccount}
             onChanged={onChanged}
             hideBalances={hideBalances}
+            reconcileRequest={reconcileRequest}
           />
         </Cell>
         <Cell id="goals" index={10} className="col-span-2 md:col-span-6 lg:col-span-5">
@@ -290,6 +311,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             onChanged={onChanged}
             compact
             hideBalances={hideBalances}
+            createRequest={goalRequest}
           />
         </Cell>
       </div>
@@ -302,6 +324,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           incomeCategories={liveIncomeCategories}
           currency={currency}
           editing={modal.editing ?? null}
+          presetToAccountId={modal.toAccountId}
           balances={new Map(accountStatuses.map((st) => [st.account.id, st.balance]))}
           recentExpenses={live(data.expenses).sort((a, b) => b.date.localeCompare(a.date))}
           onClose={() => setModal(null)}
@@ -331,6 +354,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           homeCurrency={settings.currency}
           settings={settings}
           month={month}
+          initialQuery={historyQuery}
           categoryStatuses={categoryStatuses}
           monthSummary={summary}
           userLabel={userLabel}

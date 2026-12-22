@@ -14,9 +14,16 @@ export type AddCommandKind = 'expense' | 'income' | 'transfer' | 'account';
 export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'goals' | 'bills';
 
 export type Command =
-  | { type: 'add'; kind: AddCommandKind }
+  /** `toAccountId` pre-selects the destination, e.g. a credit card for "Pay a card". */
+  | { type: 'add'; kind: AddCommandKind; toAccountId?: string }
   | { type: 'categories' }
-  | { type: 'history' }
+  /** `query` opens Full history already searching for it. */
+  | { type: 'history'; query?: string }
+  /** Open one transaction's edit form. */
+  | { type: 'edit'; table: 'expenses' | 'incomes' | 'transfers'; id: string }
+  | { type: 'new-goal' }
+  | { type: 'new-recurring' }
+  | { type: 'reconcile'; accountId?: string }
   | { type: 'section'; id: SectionId };
 
 type Handler = (cmd: Command) => void;

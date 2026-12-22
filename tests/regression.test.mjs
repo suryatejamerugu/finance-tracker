@@ -197,4 +197,49 @@ const refundAsIncome = review.buildMonthlyReview({ ...rin, incomes: [...incomes,
 eq('review: an "Amazon refund" counted as income is flagged, not changed', refundAsIncome.needsReview.map((r) => r.id), ['amz']);
 eq('review: INR month is separate', review.buildMonthlyReview(rin, mv, '2026-01', 'INR', '2026-03-01').totals.income, 5000000);
 
+/* ----------------------------- Reconciliation ---------------------------- */
+const rec = load(resolve(here, '../src/lib/reconcile.ts'));
+const card = accounts.find((a) => a.id === 'card');
+const checking = accounts.find((a) => a.id === 'checking');
+// Card on Jan 31: −45.67 −10.00 +20.00 refund +20.00 payment = −15.67 (owed 15.67).
+eq('reconcile: card matches its statement', (({ recorded, actual, difference }) => [recorded, actual, difference])(rec.reconcile(card, mv, '2026-01-31', 1567)), [-1567, -1567, 0]);
+// Card statement shows 0 owed: the Feb 3 payment of 15.67 is the reason.
+const cardGap = rec.reconcile(card, mv, '2026-01-31', 0);
+eq('reconcile: payment dated after the statement is flagged as the likely cause', cardGap.rows[0] && [cardGap.rows[0].id, cardGap.rows[0].hint], ['t3', 'matches-difference']);
+// Checking on Jan 31: 5000 + 3000 − 123.45 + 15.00 − 500 − 20 = 7371.55
+eq('reconcile: checking recorded balance on a date', rec.balanceAt(checking, mv, '2026-01-31'), 737155);
+eq('reconcile: later rows are not in the balance', rec.balanceAt(checking, mv, '2026-01-04'), 800000);
+const low = rec.reconcile(checking, mv, '2026-01-31', 736155);
+eq('reconcile: statement lower → adjustment is money out', rec.adjustmentFor(low), { table: 'expenses', amount: 1000 });
+const high = rec.reconcile(checking, mv, '2026-01-31', 738655);
+eq('reconcile: statement higher → adjustment is money in', rec.adjustmentFor(high), { table: 'incomes', amount: 1500 });
+eq('reconcile: a row equal to the gap is listed first', high.rows[0].id, 'i3');
+eq('reconcile: no adjustment when balanced', rec.adjustmentFor(rec.reconcile(checking, mv, '2026-01-31', 737155)), null);
+eq('reconcile: loans are entered as owed', rec.reconcile(accounts.find((a) => a.id === 'loan'), mv, '2026-01-31', 1200000).difference, 0);
+eq('reconcile: last reconciliation bounds the review window', rec.reconcile({ ...checking, lastReconciled: { date: '2026-01-19', actual: 0, recorded: 0, at: 0 } }, mv, '2026-01-31', 0).from, '2026-01-20');
+// A confirmed adjustment fixes the balance without touching income, spending or cash flow.
+const adjInput = { ...input, incomes: [...incomes, inc('adj', '2026-01-31', 1500, 'checking', null, { kind: 'adjustment' })], expenses: [...expenses, exp('adj2', '2026-01-31', 700, null, 'card', { kind: 'adjustment' })] };
+const adjMv = acc.buildMovements(adjInput, 'USD');
+const adjJan = acc.monthTotals(adjMv, '2026-01', 'USD');
+eq('adjustment: income, spending and cash flow unchanged', [adjJan.income, adjJan.spending, adjJan.cashIn, adjJan.cashOut, adjJan.netCash], [300000, 14412, 301500, 14345, 287155]);
+const adjBal = acc.accountBalances(accounts, adjMv);
+eq('adjustment: balances move by exactly the adjustment', [adjBal.get('checking'), adjBal.get('card')], [695589 + 1500, -700]);
+const adjReview = review.buildMonthlyReview({ ...rin, ...adjInput }, adjMv, '2026-01', 'USD', '2026-03-01');
+eq('adjustment: not listed as uncategorized or as a largest expense', [adjReview.uncategorized.length, adjReview.largest.some((e) => e.id === 'adj2')], [0, false]);
+
+/* --------------------------------- Search -------------------------------- */
+const search = load(resolve(here, '../src/lib/search.ts'));
+const sdata = { accounts, categories, incomeCategories, expenses: [...expenses, exp('note', '2026-01-09', 2500, 'dining', 'card', { name: 'Dinner', text: 'birthday for Sam' })], incomes, transfers, recurringEntries: [], savingsGoals: [], homeCurrency: 'USD' };
+const open = search.searchAll(sdata, 'dinner', false);
+eq('search: finds a transaction with its amount', open.transaction.map((h) => [h.id, h.amount]), [['note', 2500]]);
+eq('search: notes are searchable when balances are visible', search.searchAll(sdata, 'birthday', false).transaction.map((h) => h.id), ['note']);
+const hid = search.searchAll(sdata, 'dinner', true);
+eq('search (privacy): no amounts', hid.transaction.map((h) => h.amount), [null]);
+eq('search (privacy): notes are not searched', search.searchAll(sdata, 'birthday', true).transaction.length, 0);
+eq('search (privacy): one character lists no transactions', search.searchAll(sdata, 'd', true).transaction.length, 0);
+eq('search: deleted categories never appear', search.searchAll(sdata, 'groceries', false).category.map((h) => h.id), ['groc']);
+eq('search: transfers match by account name', search.searchAll(sdata, 'checking savings', false).transaction.map((h) => h.id), ['t1']);
+eq('search: matches word starts, not the middle of words', [search.searchAll({ ...sdata, expenses: [exp('par', '2026-01-03', 100, null, 'checking', { name: 'Gift for parents' }), exp('rnt', '2026-01-04', 100, null, 'checking', { name: 'Rental car' })] }, 'rent', false).transaction.map((h) => h.id)], [['rnt']]);
+eq('search: newest first', search.searchAll(sdata, 'checking', false, 3).transaction.map((h) => h.date), ['2026-02-28', '2026-02-05', '2026-02-03']);
+
 process.exitCode = done();

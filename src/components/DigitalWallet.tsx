@@ -1,5 +1,5 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
-import { ChevronDown, Layers, List, Pencil, Plus, Trash2, WalletCards } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { ChevronDown, Layers, List, Pencil, Plus, Scale, Trash2, WalletCards } from 'lucide-react';
 import type { Account, AccountStatus, Expense, Income, Settings, Transfer } from '../types';
 import { formatMoney, HIDDEN_AMOUNT, shortDate, todayISO } from '../lib/money';
 import { reorder, softDelete, updateAccount } from '../lib/store';
@@ -118,6 +118,8 @@ function cardBackground(account: Account): CSSProperties {
  * "List" switches to the compact list, which is also where accounts are
  * drag-reordered (the wallet follows that order).
  */
+const ReconcileModal = lazy(() => import('./ReconcileModal').then((m) => ({ default: m.ReconcileModal })));
+
 export function DigitalWallet({
   statuses,
   expenses,
@@ -127,6 +129,7 @@ export function DigitalWallet({
   goalsByAccount,
   onChanged,
   hideBalances,
+  reconcileRequest,
 }: {
   statuses: AccountStatus[];
   expenses: Expense[];
@@ -137,9 +140,15 @@ export function DigitalWallet({
   goalsByAccount?: Map<string, number>;
   onChanged: () => void;
   hideBalances?: boolean;
+  /** From the command menu: open reconciliation, optionally for one account. */
+  reconcileRequest?: { accountId: string | null; n: number } | null;
 }) {
   const { locale } = settings;
   const today = todayISO();
+  const [reconciling, setReconciling] = useState<{ accountId: string | null } | null>(null);
+  useEffect(() => {
+    if (reconcileRequest) setReconciling({ accountId: reconcileRequest.accountId });
+  }, [reconcileRequest]);
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) as View | null) ?? 'wallet');
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<Account | null>(null);
@@ -184,6 +193,19 @@ export function DigitalWallet({
         className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]"
       >
         <Pencil size={12} aria-hidden="true" /> Edit
+      </button>
+      <button
+        type="button"
+        tabIndex={tabbable ? 0 : -1}
+        onClick={(e) => {
+          e.stopPropagation();
+          setReconciling({ accountId: account.id });
+        }}
+        aria-label={`Reconcile ${account.name}`}
+        title="Compare with a statement"
+        className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]"
+      >
+        <Scale size={12} aria-hidden="true" /> Reconcile
       </button>
       <button
         type="button"
@@ -400,6 +422,9 @@ export function DigitalWallet({
                           ? `${money(r.cc.creditBalance, r.status.account.currency)} credit`
                           : money(r.cc ? r.cc.owed : r.status.balance, r.status.account.currency)}
                       </span>
+                      <button type="button" onClick={() => setReconciling({ accountId: r.status.account.id })} aria-label={`Reconcile ${r.status.account.name}`} title="Compare with a statement" className="reveal p-2 -m-1 text-faint hover:text-brand">
+                        <Scale size={13} aria-hidden="true" />
+                      </button>
                       <button type="button" onClick={() => setEditing(r.status.account)} aria-label={`Edit ${r.status.account.name}`} className="reveal p-2 -m-1 text-faint hover:text-brand">
                         <Pencil size={13} aria-hidden="true" />
                       </button>
@@ -424,6 +449,12 @@ export function DigitalWallet({
           </button>
         )}
       </SpatialCard>
+
+      {reconciling && (
+        <Suspense fallback={null}>
+          <ReconcileModal accountId={reconciling.accountId} hideBalances={!!hideBalances} onClose={() => setReconciling(null)} onSaved={onChanged} />
+        </Suspense>
+      )}
 
       {editing &&
         (() => {

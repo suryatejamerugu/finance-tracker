@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Database, Eye, EyeOff, Palette } from 'lucide-react';
+import { Database, Eye, EyeOff, Palette, Search } from 'lucide-react';
 import type { useSync } from '../../hooks/useSync';
 import { Link } from '../Link';
 import { SyncBadge } from '../SyncBadge';
@@ -48,13 +48,16 @@ export function TopBar({
   onToggleHide,
   onOpenAppearance,
   onOpenData,
+  onOpenSearch,
 }: {
   sync: ReturnType<typeof useSync>;
   hideBalances: boolean;
   onToggleHide: () => void;
   onOpenAppearance: () => void;
   onOpenData: () => void;
+  onOpenSearch: () => void;
 }) {
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const privacy = (
     <IconButton label={hideBalances ? 'Show balances' : 'Hide balances'} pressed={hideBalances} onClick={onToggleHide}>
       <span className="relative h-4 w-4" aria-hidden="true">
@@ -90,6 +93,9 @@ export function TopBar({
           <BrandLockup compact />
         </Link>
         <div className="intro-fade flex justify-end gap-2" style={{ ['--i' as string]: 2 }}>
+          <IconButton label="Search" onClick={onOpenSearch}>
+            <Search size={16} strokeWidth={1.8} aria-hidden="true" />
+          </IconButton>
           {privacy}
           {appearance}
         </div>
@@ -101,6 +107,17 @@ export function TopBar({
           <BrandLockup />
         </Link>
         <div className="intro-fade flex items-center gap-2" style={{ ['--i' as string]: 4 }}>
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label="Search"
+            aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+            className="press flex h-10 items-center gap-2 rounded-full border border-rule bg-raised/40 pl-3.5 pr-2 text-[13px] text-faint transition-colors hover:border-rule-strong hover:text-ink"
+          >
+            <Search size={15} strokeWidth={1.8} aria-hidden="true" />
+            <span className="hidden lg:inline">Search</span>
+            <kbd className="rounded-md border border-rule px-1.5 py-0.5 font-sans text-[10.5px]">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+          </button>
           <SyncBadge sync={sync} />
           {privacy}
           {appearance}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { seedIfEmpty } from './lib/seed'
 import { attachPressSpring } from './lib/pressSpring'
 import { attachSpatialSurfaces } from './lib/spatial'
@@ -19,6 +19,8 @@ import { IS_DEMO } from './lib/mode'
 
 setPageLoader(loadPage)
 
+const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })))
+
 /**
  * The app shell: aurora light behind everything, a quiet top bar, the page,
  * and the floating dock. Pages swap client-side (lib/router.ts) so the dock
@@ -29,6 +31,7 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [dataOpen, setDataOpen] = useState(false)
   const [appearanceOpen, setAppearanceOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const sync = useSync()
   const { hidden: hideBalances, toggle: toggleHideBalances } = useHideBalances()
 
@@ -42,6 +45,18 @@ export default function App() {
   // `.press`, and pointer spotlight/tilt on every `.spatial` surface.
   useEffect(() => attachPressSpring(), [])
   useEffect(() => attachSpatialSurfaces(), [])
+
+  // Ctrl+K / Cmd+K opens search from anywhere, including inside a text field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // The entrance plays once; after it, pages mount without replaying it.
   useEffect(() => {
@@ -83,6 +98,7 @@ export default function App() {
         onToggleHide={toggleHideBalances}
         onOpenAppearance={() => setAppearanceOpen(true)}
         onOpenData={() => setDataOpen(true)}
+        onOpenSearch={() => setPaletteOpen(true)}
       />
 
       <main id="main" className="relative min-h-dvh flex-1 pb-10">
@@ -108,6 +124,11 @@ export default function App() {
 
       {dataOpen && <DataMenuModal onChanged={sync.scheduleSync} onClose={() => setDataOpen(false)} />}
       {appearanceOpen && <AppearanceSheet onClose={() => setAppearanceOpen(false)} />}
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette hideBalances={hideBalances} onClose={() => setPaletteOpen(false)} />
+        </Suspense>
+      )}
 
       <UndoToast onChanged={sync.scheduleSync} />
     </div>

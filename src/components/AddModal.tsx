@@ -69,6 +69,7 @@ export function AddModal({
   editing,
   balances,
   recentExpenses = [],
+  presetToAccountId,
   onClose,
   onSaved,
 }: {
@@ -83,6 +84,8 @@ export function AddModal({
   balances?: Map<string, Cents>;
   /** Recent expenses a refund can be linked to (newest first). */
   recentExpenses?: Expense[];
+  /** New transfers only: start with this destination (e.g. a card, for "Pay a card"). */
+  presetToAccountId?: string;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -92,16 +95,19 @@ export function AddModal({
   const [categoryId, setCategoryId] = useState(
     editing && kind === 'expense' ? ((editing as Expense).categoryId ?? '') : (categories[0]?.id ?? ''),
   );
+  const preset = !editing && kind === 'transfer' ? accounts.find((a) => a.id === presetToAccountId) : undefined;
   const [accountId, setAccountId] = useState(() => {
     if (editing) {
       if (kind === 'transfer') return (editing as Transfer).fromAccountId ?? '';
       return (editing as Expense | Income).accountId ?? '';
     }
+    if (preset) return accounts.find((a) => a.id !== preset.id && a.currency === preset.currency && a.type !== 'credit_card' && a.type !== 'loan')?.id ?? '';
     return accounts[0]?.id ?? '';
   });
   const [toAccountId, setToAccountId] = useState(() => {
     if (editing && kind === 'transfer') return (editing as Transfer).toAccountId ?? '';
     if (kind !== 'transfer') return '';
+    if (preset) return preset.id;
     const from = accounts[0];
     return accounts.find((a) => a.id !== from?.id && a.currency === from?.currency)?.id ?? '';
   });

@@ -426,6 +426,39 @@ export async function updateAccount(
   });
 }
 
+/**
+ * Records that the user checked this account against a statement. With
+ * `adjustment`, also adds one balance-adjustment row dated on the statement
+ * date (money in when the ledger was too low, money out when too high).
+ * Adjustment rows never count as income, spending or cash flow. Nothing
+ * else about the account changes: its opening balance and history stay.
+ */
+export async function recordReconciliation(input: {
+  accountId: string;
+  date: ISODate;
+  actual: Cents;
+  recorded: Cents;
+  adjustment?: { table: 'incomes' | 'expenses'; amount: Cents; note: string } | null;
+}): Promise<void> {
+  await db.transaction('rw', db.accounts, db.expenses, db.incomes, async () => {
+    const account = await db.accounts.get(input.accountId);
+    if (!account) throw new Error('That account no longer exists.');
+    const adj = input.adjustment;
+    if (adj && adj.amount > 0) {
+      const note = adj.note.trim();
+      if (!note) throw new Error('Add a short note explaining the adjustment.');
+      const name = `Balance adjustment: ${note}`.slice(0, 120);
+      if (adj.table === 'expenses') {
+        await db.expenses.put({ id: uid(), name, amount: adj.amount, date: input.date, categoryId: null, accountId: account.id, text: note, recurringId: null, kind: 'adjustment', ...stamp() });
+      } else {
+        await db.incomes.put({ id: uid(), name, amount: adj.amount, date: input.date, accountId: account.id, sourceId: null, recurringId: null, kind: 'adjustment', ...stamp() });
+      }
+    }
+    const recorded = adj && adj.amount > 0 ? input.actual : input.recorded;
+    await db.accounts.put({ ...account, lastReconciled: { date: input.date, actual: input.actual, recorded, at: Date.now() }, updatedAt: Date.now() });
+  });
+}
+
 export async function updateIncomeCategory(
   id: string,
   input: { name: string; color: string; icon?: string; treatment?: IncomeTreatment },

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CalendarClock, Check, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Account, Category, IncomeCategory, RecurringEntry, Settings } from '../types';
 import type { UpcomingBill } from '../lib/selectors';
@@ -51,6 +51,7 @@ export function UpcomingBills({
   settings,
   onChanged,
   hideBalances,
+  createRequest,
 }: {
   bills: UpcomingBill[];
   categories: Category[];
@@ -60,10 +61,15 @@ export function UpcomingBills({
   onChanged: () => void;
   compact?: boolean;
   hideBalances?: boolean;
+  /** Bumped by the command menu to open the New form. */
+  createRequest?: number;
 }) {
   const { locale } = settings;
   const today = todayISO();
   const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    if (createRequest) setCreating(true);
+  }, [createRequest]);
   const [editing, setEditing] = useState<RecurringEntry | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [logged, setLogged] = useState<Set<string>>(new Set());

@@ -61,6 +61,7 @@ export function LedgerView({
   categoryStatuses,
   monthSummary,
   userLabel,
+  initialQuery,
   onChanged,
   onClose,
   onEdit,
@@ -80,13 +81,15 @@ export function LedgerView({
   categoryStatuses: CategoryStatus[];
   monthSummary: MonthSummary;
   userLabel: string | null;
+  /** Opens already searching for this (from the command menu). */
+  initialQuery?: string;
   onChanged: () => void;
   onClose: () => void;
   onEdit: (kind: AddKind, row: EditingRow) => void;
   /** Masks only the on-screen row amounts — CSV/PDF export is a deliberate action and always contains real figures. */
   hideBalances?: boolean;
 }) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [type, setType] = useState<'all' | LedgerEntryType>('all');
   const [ledgerCurrency, setLedgerCurrency] = useState<'all' | string>('all');
   const [fromDate, setFromDate] = useState('');

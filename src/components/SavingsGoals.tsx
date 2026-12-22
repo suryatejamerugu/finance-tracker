@@ -78,6 +78,7 @@ export function SavingsGoals({
   allocations,
   onChanged,
   hideBalances,
+  createRequest,
 }: {
   goals: SavingsGoal[];
   settings: Settings;
@@ -89,9 +90,14 @@ export function SavingsGoals({
   onChanged: () => void;
   compact?: boolean;
   hideBalances?: boolean;
+  /** Bumped by the command menu to open the New form. */
+  createRequest?: number;
 }) {
   const { locale } = settings;
   const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    if (createRequest) setCreating(true);
+  }, [createRequest]);
   const [editing, setEditing] = useState<SavingsGoal | null>(null);
   const accountName = new Map(accounts.map((a) => [a.id, a.name]));
 
