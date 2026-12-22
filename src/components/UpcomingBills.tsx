@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarClock, Check, Pencil, Plus, Trash2 } from 'lucide-react';
-import type { Account, Category, IncomeCategory, RecurringEntry, Settings } from '../types';
+import type { Account, Category, Cents, Expense, Income, IncomeCategory, RecurringEntry, Settings, Transfer } from '../types';
+import { CashFlowView } from './CashFlowView';
 import type { UpcomingBill } from '../lib/selectors';
 import { formatMoney, HIDDEN_AMOUNT, monthProgress, shortDate, todayISO } from '../lib/money';
 import { logRecurringEntry, reorder, softDelete } from '../lib/store';
@@ -13,6 +14,9 @@ import { RecurringEntryModal } from './RecurringEntryModal';
 
 type SortMode = 'due' | 'custom';
 const SORT_MODE_KEY = 'ft.billsSortMode';
+type Range = 'month' | '7' | '15' | '30';
+const RANGE_KEY = 'ft.billsRange';
+const occKey = (b: UpcomingBill) => `${b.entry.id}|${b.dueDate}`;
 
 const STATUS: Record<UpcomingBill['status'], { dot: string; text: string }> = {
   overdue: { dot: 'bg-over text-over animate-[pulse-ring_1.6s_ease-out_infinite]', text: 'text-over' },
@@ -52,6 +56,7 @@ export function UpcomingBills({
   onChanged,
   hideBalances,
   createRequest,
+  flow,
 }: {
   bills: UpcomingBill[];
   categories: Category[];
@@ -63,6 +68,8 @@ export function UpcomingBills({
   hideBalances?: boolean;
   /** Bumped by the command menu to open the New form. */
   createRequest?: number;
+  /** What the 7/15/30-day cash flow view needs. */
+  flow?: { entries: RecurringEntry[]; expenses: Expense[]; incomes: Income[]; transfers: Transfer[]; balances: Map<string, Cents> };
 }) {
   const { locale } = settings;
   const today = todayISO();
@@ -74,6 +81,22 @@ export function UpcomingBills({
   const [hovered, setHovered] = useState<string | null>(null);
   const [logged, setLogged] = useState<Set<string>>(new Set());
   const [sortMode, setSortMode] = useState<SortMode>(() => (localStorage.getItem(SORT_MODE_KEY) as SortMode | null) ?? 'due');
+  const [range, setRangeState] = useState<Range>(() => {
+    try {
+      const v = localStorage.getItem(RANGE_KEY);
+      return v === '7' || v === '15' || v === '30' ? v : 'month';
+    } catch {
+      return 'month';
+    }
+  });
+  function setRange(r: Range) {
+    setRangeState(r);
+    try {
+      localStorage.setItem(RANGE_KEY, r);
+    } catch {
+      /* preference only */
+    }
+  }
 
   function setMode(mode: SortMode) {
     setSortMode(mode);
@@ -81,7 +104,7 @@ export function UpcomingBills({
   }
 
   async function logIt(bill: UpcomingBill) {
-    const id = bill.entry.id;
+    const id = occKey(bill);
     setLogged((s) => new Set(s).add(id));
     await logRecurringEntry(bill.entry, bill.dueDate);
     onChanged();
@@ -107,8 +130,10 @@ export function UpcomingBills({
     onChanged();
   }
 
-  const shown = sortMode === 'custom' ? [...bills].sort((a, b) => a.entry.order - b.entry.order) : bills;
-  const presence = usePresence(shown, (b) => b.entry.id, sortMode);
+  // Custom order is about entries, so it shows each entry's next open occurrence once.
+  const shown =
+    sortMode === 'custom' ? [...bills].filter((b, i, all) => all.findIndex((x) => x.entry.id === b.entry.id) === i).sort((a, b) => a.entry.order - b.entry.order) : bills;
+  const presence = usePresence(shown, occKey, sortMode);
   const money = (bill: UpcomingBill) =>
     hideBalances
       ? HIDDEN_AMOUNT
@@ -118,7 +143,7 @@ export function UpcomingBills({
   const Row = (bill: UpcomingBill, handle: Parameters<typeof DragHandle>[0] | null) => {
     const { entry } = bill;
     const Icon = iconFor(entry.icon);
-    const done = logged.has(entry.id);
+    const done = logged.has(occKey(bill));
     return (
       <div
         onMouseEnter={() => setHovered(entry.id)}
@@ -174,14 +199,27 @@ export function UpcomingBills({
         <CardHeader
           id="bills-title"
           eyebrow="Recurring"
-          title="Upcoming bills"
+          title="Upcoming"
           action={
             <button type="button" onClick={() => setCreating(true)} className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]">
               <Plus size={13} aria-hidden="true" /> New recurring entry
             </button>
           }
         />
-        <div className="mt-4">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            ariaLabel="Time range"
+            size="xs"
+            value={range}
+            onChange={setRange}
+            options={[
+              { value: 'month', label: 'This month', title: 'Bills still due this month' },
+              { value: '7', label: '7 days', title: 'Cash flow for the next 7 days' },
+              { value: '15', label: '15 days', title: 'Cash flow for the next 15 days' },
+              { value: '30', label: '30 days', title: 'Cash flow for the next 30 days' },
+            ]}
+          />
+          {range === 'month' && (
           <SegmentedControl
             ariaLabel="Sort bills"
             size="xs"
@@ -192,7 +230,24 @@ export function UpcomingBills({
               { value: 'custom', label: 'Custom order', title: 'Drag rows below to set your own order' },
             ]}
           />
+          )}
         </div>
+
+        {range !== 'month' && flow ? (
+          <CashFlowView
+            days={Number(range)}
+            entries={flow.entries}
+            accounts={accounts}
+            balances={flow.balances}
+            expenses={flow.expenses}
+            incomes={flow.incomes}
+            transfers={flow.transfers}
+            settings={settings}
+            hideBalances={hideBalances}
+            onChanged={onChanged}
+          />
+        ) : (
+        <>
 
         {/* The month at a glance: today, and every bill still due, by day. */}
         <div className="relative mt-5 h-10" aria-hidden="true">
@@ -210,7 +265,7 @@ export function UpcomingBills({
             const day = Number(b.dueDate.slice(8, 10));
             return (
               <span
-                key={b.entry.id}
+                key={occKey(b)}
                 onMouseEnter={() => setHovered(b.entry.id)}
                 onMouseLeave={() => setHovered(null)}
                 title={`${b.entry.name} — ${shortDate(b.dueDate, locale)}`}
@@ -234,11 +289,11 @@ export function UpcomingBills({
               </button>
             }
           >
-            Nothing due right now. Rent, subscriptions and paychecks set up here appear on the timeline when they come due — never logged without your click.
+            Nothing due right now. Rent, subscriptions and paychecks you set up here appear when they come due. Nothing is logged until you click Log.
           </EmptyState>
         ) : sortMode === 'custom' ? (
           <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto">
-            <SortableList ids={shown.map((b) => b.entry.id)} onReorder={handleReorder}>
+            <SortableList ids={shown.map((b) => b.entry.id)} onReorder={(ids) => void handleReorder(ids)}>
               {shown.map((bill) => (
                 <SortableRow key={bill.entry.id} id={bill.entry.id}>
                   {(handle) => <div className="pb-2">{Row(bill, handle)}</div>}
@@ -258,6 +313,8 @@ export function UpcomingBills({
               </li>
             ))}
           </ol>
+        )}
+        </>
         )}
       </SpatialCard>
 

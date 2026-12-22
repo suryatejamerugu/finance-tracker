@@ -10,7 +10,7 @@
     "import:notion": "node scripts/notion-import.mjs",
     "integrity:report": "node scripts/integrity-report.mjs",
     "brand": "node scripts/build-brand.mjs",
-    "test": "node tests/logic.test.mjs && node tests/accounting.test.mjs && node tests/integrity.test.mjs && node tests/regression.test.mjs && node tests/recurrence.test.mjs && node tests/demo.test.mjs"
+    "test": "node tests/logic.test.mjs && node tests/accounting.test.mjs && node tests/integrity.test.mjs && node tests/regression.test.mjs && node tests/recurrence.test.mjs && node tests/demo.test.mjs && node tests/cashflow.test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

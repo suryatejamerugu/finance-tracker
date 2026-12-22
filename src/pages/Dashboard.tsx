@@ -274,6 +274,13 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             compact
             hideBalances={hideBalances}
             createRequest={recurringRequest}
+            flow={{
+              entries: data.recurringEntries,
+              expenses: data.expenses,
+              incomes: data.incomes,
+              transfers: data.transfers,
+              balances: new Map(accountStatuses.map((s) => [s.account.id, s.balance])),
+            }}
           />
         </Cell>
 
