@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom';
 import { isMinimalMotion } from './prefs';
 
 /**
- * Three pages, picked by pathname — still not worth a router dependency, but
+ * A few pages, picked by pathname — still not worth a router dependency, but
  * navigation is now client-side instead of a full reload: the dock and
  * aurora stay put, and the page swap runs through the View Transitions API
  * (a short rise/fade; see index.css) where the browser supports it.
@@ -12,9 +12,9 @@ import { isMinimalMotion } from './prefs';
  * Unknown paths fall back to the dashboard, as before; netlify.toml's SPA
  * redirect keeps deep links and reloads working.
  */
-export type Route = '/' | '/reports' | '/about';
+export type Route = '/' | '/reports' | '/review' | '/about';
 
-const ROUTES: readonly Route[] = ['/', '/reports', '/about'];
+const ROUTES: readonly Route[] = ['/', '/reports', '/review', '/about'];
 
 export function normalizeRoute(pathname: string): Route {
   const p = pathname.replace(/\/+$/, '') || '/';

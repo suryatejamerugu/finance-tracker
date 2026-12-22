@@ -59,6 +59,7 @@ export default function App() {
     const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1500))
     idle(() => {
       void loadPage('/reports')
+      void loadPage('/review')
       void loadPage('/about')
       void loadPage('/')
     })

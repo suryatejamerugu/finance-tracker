@@ -17,6 +17,7 @@ export interface PageProps {
 const loaders: Record<Route, () => Promise<ComponentType<PageProps>>> = {
   '/': () => import('./Dashboard').then((m) => m.Dashboard),
   '/reports': () => import('./Reports').then((m) => m.Reports),
+  '/review': () => import('./Review').then((m) => m.Review),
   '/about': () => import('./About').then((m) => m.About),
 };
 

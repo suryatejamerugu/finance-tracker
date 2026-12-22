@@ -167,4 +167,34 @@ eq('parse: negative', pa('-12.345'), -1235);
 eq('parse: many decimals', pa('2.999'), 300);
 eq('parse: huge but safe', pa('12345678901.23'), 1234567890123);
 eq('parse: empty', pa(''), null);
+/* ----------------------------- Monthly review ---------------------------- */
+const review = load(resolve(here, '../src/lib/review.ts'));
+const rin = { categories, incomeCategories, expenses, incomes, transfers, recurringEntries: [] };
+const rj = review.buildMonthlyReview(rin, mv, '2026-01', 'USD', '2026-03-01');
+eq('review: January is complete', [rj.complete, rj.daysElapsed, rj.daysInMonth], [true, 31, 31]);
+eq('review: totals are the engine totals', [rj.totals.income, rj.totals.spending, rj.totals.netCash], [300000, 14412, 287155]);
+eq('review: largest expense first', rj.largest.map((e) => e.id), ['e1', 'e2', 'e3']);
+const obs = rj.observations.map((o) => review.renderObservation(o, (c) => (c / 100).toFixed(2)));
+eq('review: credits observation', obs.includes('Refunds and credits reduced spending by 35.00.'), true);
+eq('review: savings observation', obs.includes('You moved 500.00 to savings and investments.'), true);
+eq('review: spending share', obs.includes('Spending was 5% of income.'), true);
+eq('review: no invented category comparisons (nothing last month)', obs.some((o) => o.includes('than last month')), false);
+const rf = review.buildMonthlyReview(rin, mv, '2026-02', 'USD', '2026-02-10');
+eq('review: February in progress is not complete', [rf.complete, rf.daysElapsed], [false, 10]);
+const fobs = rf.observations.map((o) => review.renderObservation(o, (c) => (c / 100).toFixed(2)));
+eq('review: unfinished month never says "less than last month"', fobs.some((o) => o.includes('less')), false);
+eq('review: unfinished month with no income says nothing about income', fobs.some((o) => o.includes('No income')), false);
+const rfull = review.buildMonthlyReview(rin, mv, '2026-02', 'USD', '2026-03-05');
+const ffull = rfull.observations.map((o) => review.renderObservation(o, (c) => (c / 100).toFixed(2)));
+eq('review: complete February notes missing income', ffull.includes('No income was recorded this month.'), true);
+// Groceries: Jan 13345, Feb 9999 → 33.46 less
+eq('review: category change once the month is complete', ffull.includes('You spent 33.46 less on Groceries than last month.'), true);
+const withUncat = review.buildMonthlyReview({ ...rin, expenses: [...expenses, exp('u1', '2026-01-09', 500, null, 'checking'), exp('u2', '2026-01-10', 700, null, 'checking')] },
+  acc.buildMovements({ ...input, expenses: [...expenses, exp('u1', '2026-01-09', 500, null, 'checking'), exp('u2', '2026-01-10', 700, null, 'checking')] }, 'USD'), '2026-01', 'USD', '2026-03-01');
+eq('review: uncategorized listed and counted in words', [withUncat.uncategorized.map((u) => u.id), withUncat.observations.some((o) => o.template === 'Two expenses have no category.')], [['u1', 'u2'], true]);
+const refundAsIncome = review.buildMonthlyReview({ ...rin, incomes: [...incomes, inc('amz', '2026-01-18', 2599, 'checking', 'salary', { name: 'Amazon refund' })] },
+  acc.buildMovements({ ...input, incomes: [...incomes, inc('amz', '2026-01-18', 2599, 'checking', 'salary', { name: 'Amazon refund' })] }, 'USD'), '2026-01', 'USD', '2026-03-01');
+eq('review: an "Amazon refund" counted as income is flagged, not changed', refundAsIncome.needsReview.map((r) => r.id), ['amz']);
+eq('review: INR month is separate', review.buildMonthlyReview(rin, mv, '2026-01', 'INR', '2026-03-01').totals.income, 5000000);
+
 process.exitCode = done();

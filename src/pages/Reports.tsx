@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { ClipboardCheck } from 'lucide-react';
+import { Link } from '../components/Link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
 import { availableCurrencies, incomeRows, live, REPORT_RANGES, spendingRows, trendBuckets, type ReportRange } from '../lib/selectors';
@@ -83,9 +85,12 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
         <div>
           <div className="eyebrow mb-2">Analytics · {currency}</div>
           <h1 className="font-display text-[34px] font-semibold leading-none tracking-[-0.035em] text-ink sm:text-[42px]">Reports</h1>
-          <p className="mt-2 max-w-[56ch] text-[13.5px] text-faint">Earned income and spending over time, net of refunds. Transfers and card payments are excluded. Scoped to the same currency lens as the dashboard.</p>
+          <p className="mt-2 max-w-[56ch] text-[13.5px] text-faint">Earned income and spending over time, after refunds. Transfers and card payments are left out. Reports use your selected currency.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link href="/review" className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px]">
+            <ClipboardCheck size={14} aria-hidden="true" /> Monthly review
+          </Link>
           <SegmentedControl ariaLabel="Report range" size="xs" options={REPORT_RANGES.map((r) => ({ value: r.key, label: r.label }))} value={range} onChange={setAndPersistRange} />
           {currencies.length > 1 && (
             <SegmentedControl

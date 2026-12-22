@@ -63,7 +63,7 @@ const CATEGORIES: Array<[key: string, name: string, budget: number, color: strin
   ['health', 'Health & Self Care', 120, '#B5734C', 'heart-pulse'],
   ['fun', 'Entertainment/Shopping', 200, '#9B5FA8', 'film'],
   ['family', 'Family Support', 0, '#D08C2C', 'users', undefined, 15000],
-  ['travel', 'Travel Fund', 300, '#7FA8C4', 'plane', 'savings'],
+  ['travel', 'Travel', 300, '#7FA8C4', 'plane'],
   ['education', 'Education/Learning', 80, '#8A8F98', 'graduation-cap'],
 ];
 

@@ -1,5 +1,6 @@
+import { navigate } from '../../lib/router';
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, History, Landmark, MoreHorizontal, Plus, Shapes } from 'lucide-react';
+import { ChevronLeft, ClipboardCheck, ChevronRight, History, Landmark, MoreHorizontal, Plus, Shapes } from 'lucide-react';
 import { monthLabel } from '../../lib/money';
 import type { ISOMonth } from '../../types';
 import type { AddKind } from '../AddModal';
@@ -147,6 +148,7 @@ export function OverviewHeader({
                   { label: 'New category', icon: Shapes, run: onCategories },
                   { label: 'New account', icon: Landmark, run: () => onAdd('account') },
                   { label: 'Full history', icon: History, run: onHistory },
+                  { label: 'Monthly review', icon: ClipboardCheck, run: () => void navigate(`/review?month=${month}`) },
                 ] as const
               ).map((item) => (
                 <button
