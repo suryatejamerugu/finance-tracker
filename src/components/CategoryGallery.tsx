@@ -175,7 +175,7 @@ export function CategoryGallery({
                     >
                       <Icon size={15} strokeWidth={2} />
                     </span>
-                    <div className="mt-2 truncate text-[13px] font-medium text-ink">{st.category.name}</div>
+                    <div className="mt-2 truncate text-[13px] font-medium text-ink" title={st.category.name}>{st.category.name}</div>
                     <div className="mt-auto">
                       <div className="num text-[22px] font-semibold tracking-tight text-ink">
                         {hideBalances ? HIDDEN_AMOUNT : money(isThis ? st.expenseThisMonth : st.expenseLastMonth)}

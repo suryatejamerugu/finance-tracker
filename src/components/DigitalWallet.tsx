@@ -12,6 +12,7 @@ import { DragHandle, SortableList, SortableRow } from './dnd';
 import { EditNameColorModal } from './EditNameColorModal';
 
 type View = 'wallet' | 'list';
+const CARD_LIMIT = 8;
 const VIEW_KEY = 'ft.walletView';
 const CARD_H = 196;
 const PEEK = 66;
@@ -152,6 +153,7 @@ export function DigitalWallet({
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) as View | null) ?? 'wallet');
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<Account | null>(null);
+  const [showAll, setShowAll] = useState(false);
 
   const totalsByCurrency = new Map<string, number>();
   for (const s of statuses) totalsByCurrency.set(s.account.currency, (totalsByCurrency.get(s.account.currency) ?? 0) + s.balance);
@@ -161,6 +163,12 @@ export function DigitalWallet({
     cc: s.account.type === 'credit_card' ? creditCardStatus(s.account, s.balance, expenses, incomes, transfers, today) : null,
     allocated: goalsByAccount?.get(s.account.id) ?? 0,
   }));
+  // A long card stack is hard to scan: show the first few, the rest on request.
+  // An open card always stays visible.
+  const cardRows =
+    showAll || rows.length <= CARD_LIMIT + 1
+      ? rows
+      : rows.filter((r, i) => i < CARD_LIMIT || r.status.account.id === open);
 
   const money = (c: number, cur: string) => (hideBalances ? HIDDEN_AMOUNT : formatMoney(c, { currency: cur, locale }));
 
@@ -262,12 +270,13 @@ export function DigitalWallet({
             </button>
           </EmptyState>
         ) : view === 'wallet' ? (
-          <ul className="mt-5 flex flex-col pb-1" aria-label="Accounts">
-            {rows.map((r, i) => {
+          <>
+          <ul className="mt-5 flex flex-col pb-1" aria-label="Accounts" id="wallet-cards">
+            {cardRows.map((r, i) => {
               const { account } = r.status;
               const isOpen = open === account.id;
-              const prevOpen = i > 0 && open === rows[i - 1].status.account.id;
-              const last = i === rows.length - 1;
+              const prevOpen = i > 0 && open === cardRows[i - 1].status.account.id;
+              const last = i === cardRows.length - 1;
               const meta = accountTypeMeta(account.type);
               // A card that was overpaid shows its credit, not a bare $0 owed.
               const inCredit = !!r.cc && r.cc.owed === 0 && r.cc.creditBalance > 0;
@@ -313,7 +322,7 @@ export function DigitalWallet({
                             <AccountGlyph account={account} />
                           </span>
                           <span className="min-w-0">
-                            <span className="block truncate font-display text-[15px] font-semibold leading-tight">{account.name}</span>
+                            <span className="block truncate font-display text-[15px] font-semibold leading-tight" title={account.name}>{account.name}</span>
                             <span className="block text-[10.5px] uppercase tracking-[0.14em] text-white/65">{meta.label}</span>
                           </span>
                         </div>
@@ -400,6 +409,18 @@ export function DigitalWallet({
               );
             })}
           </ul>
+          {rows.length > CARD_LIMIT + 1 && (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              aria-expanded={showAll}
+              aria-controls="wallet-cards"
+              className="btn-glass press mt-3 w-full rounded-full py-2 text-[12.5px] text-muted"
+            >
+              {showAll ? 'Show fewer accounts' : `Show all ${rows.length} accounts`}
+            </button>
+          )}
+          </>
         ) : (
           <div className="-mx-2 mt-4 max-h-[460px] overflow-y-auto">
             <SortableList ids={rows.map((r) => r.status.account.id)} onReorder={handleReorder}>
@@ -410,7 +431,7 @@ export function DigitalWallet({
                       <DragHandle {...handle} />
                       <IconBadge icon={accountIcon(r.status.account)} color={r.status.account.color} size={34} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[14px] font-medium text-ink">{r.status.account.name}</span>
+                        <span className="block truncate text-[14px] font-medium text-ink" title={r.status.account.name}>{r.status.account.name}</span>
                         <span className="block text-[11.5px] text-faint">
                           {accountTypeMeta(r.status.account.type).label}
                           {r.cc?.availableCredit != null && <> · {money(r.cc.availableCredit, r.status.account.currency)} available</>}

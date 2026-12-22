@@ -51,9 +51,26 @@ const norm = (s: string) =>
  * "Rental car", not "Parents"). Digits match anywhere, so "1750" finds
  * "#1750-B".
  */
-function matches(hay: string, words: string[]): boolean {
-  const tokens = hay.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+function matches(hay: string, words: string[], tokens = tokenize(hay)): boolean {
   return words.every((w) => (/^\d+$/.test(w) ? hay.includes(w) : tokens.some((t) => t.startsWith(w))));
+}
+
+const tokenize = (hay: string) => hay.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/**
+ * Normalizing and splitting thousands of rows on every keystroke is the slow
+ * part of a search, so each row's prepared text is kept until its source
+ * text changes (an edit, or a renamed category or account).
+ */
+const prepared = new WeakMap<object, { raw: string; hay: string; tokens: string[] }>();
+function rowMatches(row: object, raw: string, words: string[]): boolean {
+  let p = prepared.get(row);
+  if (!p || p.raw !== raw) {
+    const hay = norm(raw);
+    p = { raw, hay, tokens: tokenize(hay) };
+    prepared.set(row, p);
+  }
+  return matches(p.hay, words, p.tokens);
 }
 
 export function searchAll(data: SearchData, query: string, hidden: boolean, limit = 8): Record<SearchKind, SearchHit[]> {
@@ -103,28 +120,35 @@ export function searchAll(data: SearchData, query: string, hidden: boolean, limi
 
   // Transactions: only with a query, newest first. In privacy mode at least two characters.
   if (words.length > 0 && (!hidden || q.length >= 2)) {
+    // Keep only the newest `limit` matches as rows stream past, instead of
+    // building and sorting every match (thousands on a one-letter query).
     const hits: SearchHit[] = [];
-    const push = (h: SearchHit) => hits.push(h);
+    const wanted = (date: string) => limit > 0 && (hits.length < limit || date > (hits[hits.length - 1].date ?? ''));
+    const push = (h: SearchHit) => {
+      let i = hits.length;
+      while (i > 0 && (hits[i - 1].date ?? '') < (h.date ?? '')) i--;
+      hits.splice(i, 0, h);
+      if (hits.length > limit) hits.pop();
+    };
     for (const e of data.expenses) {
-      if (e.deleted) continue;
+      if (e.deleted || !wanted(e.date)) continue;
       const category = e.categoryId ? (catById.get(e.categoryId)?.name ?? '') : 'Uncategorized';
-      const hay = norm(`${e.name} ${hidden ? '' : e.text} ${category} ${acctName(e.accountId)}`);
-      if (!matches(hay, words)) continue;
+      if (!rowMatches(e, `${e.name} ${hidden ? '' : e.text} ${category} ${acctName(e.accountId)}`, words)) continue;
       push({ kind: 'transaction', table: 'expenses', id: e.id, title: e.name, detail: `Expense · ${category}`, amount: hidden ? null : e.amount, currency: cur(e.accountId), icon: catById.get(e.categoryId ?? '')?.icon ?? null, color: catById.get(e.categoryId ?? '')?.color ?? null, date: e.date });
     }
     for (const i of data.incomes) {
-      if (i.deleted) continue;
+      if (i.deleted || !wanted(i.date)) continue;
       const source = i.sourceId ? (srcById.get(i.sourceId)?.name ?? '') : '';
-      if (!matches(norm(`${i.name} ${source} ${acctName(i.accountId)}`), words)) continue;
+      if (!rowMatches(i, `${i.name} ${source} ${acctName(i.accountId)}`, words)) continue;
       push({ kind: 'transaction', table: 'incomes', id: i.id, title: i.name, detail: `Income${source ? ` · ${source}` : ''}`, amount: hidden ? null : i.amount, currency: cur(i.accountId), icon: srcById.get(i.sourceId ?? '')?.icon ?? null, color: srcById.get(i.sourceId ?? '')?.color ?? null, date: i.date });
     }
     for (const t of data.transfers) {
-      if (t.deleted) continue;
+      if (t.deleted || !wanted(t.date)) continue;
       const route = `${acctName(t.fromAccountId) || 'Unknown'} to ${acctName(t.toAccountId) || 'Unknown'}`;
-      if (!matches(norm(`${t.name} ${route}`), words)) continue;
+      if (!rowMatches(t, `${t.name} ${route}`, words)) continue;
       push({ kind: 'transaction', table: 'transfers', id: t.id, title: t.name, detail: `Transfer · ${route}`, amount: hidden ? null : t.amount, currency: cur(t.fromAccountId), icon: 'arrow-left-right', color: null, date: t.date });
     }
-    out.transaction = hits.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).slice(0, limit);
+    out.transaction = hits;
   }
   return out;
 }

@@ -148,8 +148,8 @@ export function RecentActivity({
                     </span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px] font-medium text-ink">{e.name}</span>
-                    <span className="block truncate text-[12px] text-faint">{meta}</span>
+                    <span className="block truncate text-[14px] font-medium text-ink" title={e.name}>{e.name}</span>
+                    <span className="block truncate text-[12px] text-faint" title={meta}>{meta}</span>
                   </span>
                   <span className="shrink-0 text-right">
                     <span className={`num block text-[14px] font-semibold ${style.amount}`}>{amount}</span>

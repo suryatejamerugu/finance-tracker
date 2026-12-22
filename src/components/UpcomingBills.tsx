@@ -161,7 +161,7 @@ export function UpcomingBills({
           <Icon size={16} strokeWidth={2} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13.5px] font-medium text-ink">{entry.name}</span>
+          <span className="block truncate text-[13.5px] font-medium text-ink" title={entry.name}>{entry.name}</span>
           <span className={`block truncate text-[11.5px] ${STATUS[bill.status].text}`}>{relative(bill, today, locale)}</span>
         </span>
         <span className={`num shrink-0 text-[13.5px] font-semibold ${entry.type === 'income' ? 'text-under' : 'text-ink'}`}>{money(bill)}</span>

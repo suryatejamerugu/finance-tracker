@@ -40,7 +40,13 @@ export interface PdfRenderOptions {
 }
 
 type RGB = [number, number, number];
-const hex = (h: string): RGB => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+/** '#rrggbb' or '#rgb' to RGB; anything else (an imported or missing color) becomes gray rather than breaking the PDF. */
+export function hex(h: string | null | undefined): RGB {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec((h ?? '').trim());
+  if (!m) return [154, 157, 163];
+  const v = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
+  return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+}
 
 interface Palette {
   band: RGB | null;

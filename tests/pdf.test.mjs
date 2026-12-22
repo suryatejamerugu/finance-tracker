@@ -170,6 +170,16 @@ try {
 const textOf = (p) => execFileSync('pdftotext', ['-layout', p, '-'], { encoding: 'utf8' });
 const info = (p) => execFileSync('pdfinfo', [p], { encoding: 'utf8' });
 
+// Category colors can come from imports in any form.
+eq('hex: long form', pdf.hex('#3366cc'), [51, 102, 204]);
+eq('hex: short form', pdf.hex('#888'), [136, 136, 136]);
+eq('hex: invalid falls back to gray', [pdf.hex('blue'), pdf.hex(undefined), pdf.hex('#12345')], [[154, 157, 163], [154, 157, 163], [154, 157, 163]]);
+const oddColors = rep.buildReport(
+  { ...input, categories: input.categories.map((c, i) => ({ ...c, color: ['#888', 'not-a-color'][i] })) },
+  { period: jan, currency: 'USD', homeCurrency: 'USD', today: '2027-03-01' },
+);
+eq('renders with short or invalid category colors', pdf.renderReportPdf(oddColors, base, fonts).getNumberOfPages() >= 1, true);
+
 for (const theme of ['midnight', 'pearl', 'emerald', 'print']) {
   for (const paper of ['a4', 'letter']) {
     const doc = pdf.renderReportPdf(m, { ...base, theme, paper }, fonts);

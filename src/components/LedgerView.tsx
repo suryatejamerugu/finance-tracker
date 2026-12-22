@@ -412,10 +412,12 @@ export function LedgerView({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[13.5px] font-medium text-ink">{e.name}</span>
+                      <span className="truncate text-[13.5px] font-medium text-ink" title={e.name}>{e.name}</span>
                       <KindBadge kind={e.kind} reversed={e.reversed} fallbackClass={TYPE_BADGE[e.type]} />
                     </div>
-                    <div className="truncate text-[11.5px] text-faint">{[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}</div>
+                    <div className="truncate text-[11.5px] text-faint" title={[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}>
+                      {[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}
+                    </div>
                   </div>
                   <span className={`num shrink-0 text-[13.5px] font-semibold ${e.type === 'income' ? 'text-under' : e.type === 'transfer' ? 'text-brand-2' : 'text-ink'}`}>
                     {hideBalances ? HIDDEN_AMOUNT : money(e)}

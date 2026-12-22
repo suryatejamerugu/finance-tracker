@@ -167,7 +167,7 @@ export function SavingsGoals({
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-2">
-                            <span className="truncate text-[14px] font-medium text-ink">{g.name}</span>
+                            <span className="truncate text-[14px] font-medium text-ink" title={g.name}>{g.name}</span>
                             {reached ? (
                               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-under-soft px-2 py-0.5 text-[11px] font-medium text-under">
                                 <Sparkles size={11} aria-hidden="true" /> Reached

@@ -241,5 +241,21 @@ eq('search: deleted categories never appear', search.searchAll(sdata, 'groceries
 eq('search: transfers match by account name', search.searchAll(sdata, 'checking savings', false).transaction.map((h) => h.id), ['t1']);
 eq('search: matches word starts, not the middle of words', [search.searchAll({ ...sdata, expenses: [exp('par', '2026-01-03', 100, null, 'checking', { name: 'Gift for parents' }), exp('rnt', '2026-01-04', 100, null, 'checking', { name: 'Rental car' })] }, 'rent', false).transaction.map((h) => h.id)], [['rnt']]);
 eq('search: newest first', search.searchAll(sdata, 'checking', false, 3).transaction.map((h) => h.date), ['2026-02-28', '2026-02-05', '2026-02-03']);
+// Performance change: only the newest N matches are kept while scanning. Rows
+// arrive in any order, so the result must still be the N newest overall.
+{
+  const many = ['2026-03-09', '2026-01-02', '2026-05-30', '2026-02-14', '2026-05-01', '2025-12-31', '2026-04-18'].map((d, i) =>
+    exp(`m${i}`, d, 100, null, 'checking', { name: `Market ${i}` }),
+  );
+  const r = search.searchAll({ ...sdata, expenses: many, incomes: [], transfers: [] }, 'market', false, 3).transaction.map((h) => h.date);
+  eq('search: keeps the N newest matches regardless of row order', r, ['2026-05-30', '2026-05-01', '2026-04-18']);
+  eq('search: limit 0 lists no transactions', search.searchAll({ ...sdata, expenses: many }, 'market', false, 0).transaction.length, 0);
+  // Renaming a category is picked up even though the row object is unchanged.
+  const row = exp('rc', '2026-01-03', 100, 'groc', 'checking', { name: 'Weekly shop' });
+  const before = search.searchAll({ ...sdata, expenses: [row] }, 'produce', false).transaction.length;
+  const renamed = sdata.categories.map((c) => (c.id === 'groc' ? { ...c, name: 'Produce' } : c));
+  const after = search.searchAll({ ...sdata, categories: renamed, expenses: [row] }, 'produce', false).transaction.length;
+  eq('search: a renamed category is searchable right away', [before, after], [0, 1]);
+}
 
 process.exitCode = done();
