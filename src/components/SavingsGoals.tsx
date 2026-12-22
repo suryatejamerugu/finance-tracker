@@ -14,6 +14,15 @@ import { SavingsGoalModal } from './SavingsGoalModal';
 
 const CELEBRATED_KEY = 'ft.celebratedGoals';
 
+/** "$", "₹" and so on, so an editable saved amount reads as money like the figures around it. */
+function currencySymbol(currency: string, locale: string): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: 'currency', currency }).formatToParts(0).find((p) => p.type === 'currency')?.value ?? '';
+  } catch {
+    return '';
+  }
+}
+
 function readCelebrated(): Set<string> | null {
   try {
     const raw = localStorage.getItem(CELEBRATED_KEY);
@@ -197,6 +206,8 @@ export function SavingsGoals({
                                 {money(saved)}
                               </span>
                             ) : (
+                              <span className="inline-flex items-center text-muted">
+                              <span className="num" aria-hidden="true">{currencySymbol(g.currency, locale)}</span>
                               <input
                                 key={g.savedAmount}
                                 defaultValue={(g.savedAmount / 100).toFixed(2)}
@@ -207,8 +218,9 @@ export function SavingsGoals({
                                 onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
                                 inputMode="decimal"
                                 aria-label={`Saved so far for ${g.name}`}
-                                className="num w-24 rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-[11.5px] text-muted outline-none hover:border-rule focus:border-brand focus:bg-raised/70 focus:text-ink"
+                                className="num w-24 rounded-lg border border-transparent bg-transparent px-0.5 py-0.5 text-[11.5px] text-muted outline-none hover:border-rule focus:border-brand focus:bg-raised/70 focus:text-ink"
                               />
+                              </span>
                             )}
                             <span className="num text-faint">of {hideBalances ? HIDDEN_AMOUNT : money(g.targetAmount)}</span>
                           </div>

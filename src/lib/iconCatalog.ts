@@ -493,7 +493,7 @@ export const ICON_CATALOG: CatalogIcon[] = [
   { key: 'store', label: 'Store', icon: Store, groups: [G[16], G[20]], keywords: ['business', 'retail', 'shop', 'shop income', 'small'] },
   { key: 'package', label: 'Online orders', icon: Package, groups: [G[16]], keywords: ['amazon', 'delivery', 'parcel'] },
   { key: 'watch', label: 'Accessories', icon: Watch, groups: [G[16]], keywords: ['jewelry', 'watch'] },
-  { key: 'tag', label: 'Other', icon: Tag, groups: [G[16]], keywords: ['label', 'misc'] },
+  { key: 'tag', label: 'Price tag', icon: Tag, groups: [G[16]], keywords: ['label', 'misc', 'other'] },
   { key: 'tags', label: 'Sales', icon: Tags, groups: [G[16]], keywords: ['discount'] },
   { key: 'truck', label: 'Shipping', icon: Truck, groups: [G[16]], keywords: ['delivery', 'freight'] },
   { key: 'ribbon', label: 'Boutique', icon: Ribbon, groups: [G[16]], keywords: ['gift', 'wrap'] },

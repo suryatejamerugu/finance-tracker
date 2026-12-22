@@ -200,7 +200,7 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     }
     if (i === 5) {
       // This month: an uncategorized charge and a return, for the review.
-      onCard(D(Math.min(td, 4)), 'Returned jacket', 8900, 'fun', 'Northwind Outfitters');
+      onCard(D(Math.min(td, 4)), 'Winter jacket', 8900, 'fun', 'Northwind Outfitters');
       inc(D(Math.min(td, 6)), 'Northwind Outfitters return', 8900, 'refunds', 'card', { categoryId: C('fun') });
       exp(D(Math.min(td, 3)), 'Hardware store', 2316, null, 'checking', 'Unsorted receipt');
     }
