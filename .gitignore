@@ -17,3 +17,7 @@ dist
 .idea
 backup.json
 *-backup-*.json
+
+# test output
+test-results
+playwright-report

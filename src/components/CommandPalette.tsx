@@ -166,10 +166,16 @@ export function CommandPalette({ hideBalances, onClose }: { hideBalances: boolea
       out.push({ title: 'Go to', items: NAVIGATION });
       return out;
     }
+    // When the words name a command itself ("pay amex", "new expense"), it
+    // comes first so Enter runs it. A keyword-only match ("salary" for New
+    // income) stays below the matching transactions.
+    const named = create.filter((i) => words.every((w) => norm(i.label).includes(w)));
+    if (named.length) out.push({ title: 'Create', items: named });
     for (const kind of ['transaction', 'account', 'category', 'source', 'recurring', 'goal'] as SearchKind[]) {
       if (hits[kind].length) out.push({ title: GROUP_TITLES[kind], items: hits[kind].map(toItem) });
     }
-    if (create.length) out.push({ title: 'Create', items: create });
+    const rest = create.filter((i) => !named.includes(i));
+    if (rest.length) out.push({ title: 'Create', items: rest });
     const nav = NAVIGATION.filter(matchItem);
     if (nav.length) out.push({ title: 'Go to', items: nav });
     if (hits.transaction.length === 0 && words.length > 0) {

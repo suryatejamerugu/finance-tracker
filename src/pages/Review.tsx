@@ -307,7 +307,8 @@ function BudgetTable({ review, money }: { review: MonthlyReview; money: (c: Cent
   const rows = [...review.categories].sort((a, b) => (b.budget > 0 ? 1 : 0) - (a.budget > 0 ? 1 : 0) || b.spent - a.spent);
   if (rows.length === 0) return <p className="mt-3 text-[13px] text-faint">No category activity this month.</p>;
   return (
-    <div className="mt-3 overflow-x-auto">
+    // On phones the table scrolls sideways; tabIndex lets keyboard users scroll it too.
+    <div className="mt-3 overflow-x-auto rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" tabIndex={0} role="region" aria-label="Budget by category">
       <table className="w-full min-w-[560px] text-[13px]">
         <thead>
           <tr className="text-left text-[11.5px] text-faint">
