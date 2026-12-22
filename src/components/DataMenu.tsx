@@ -39,7 +39,7 @@ export function DataMenu({ onChanged }: { onChanged: () => void }) {
       }
       setPending(parsed);
     } catch {
-      setNotice("Couldn't read that file — it may not be valid JSON. Nothing was changed.");
+      setNotice("Couldn't read that file. It may not be a valid backup. Nothing was changed.");
     }
   }
 

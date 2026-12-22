@@ -105,10 +105,10 @@ export function NetFlowHero({
             Income minus spending
           </h2>
           <InfoTip label="What income minus spending means">
-            <strong className="text-ink">Income</strong> is earned money only — not transfers, refunds, rewards, loans or
-            credit-limit changes. <strong className="text-ink">Spending</strong> is purchases, interest and fees (net of refunds
-            and reimbursements), counted when you buy — paying a card later is not counted again. Cash moving in and out
-            of your bank accounts is shown separately below.
+            <strong className="text-ink">Income</strong> is earned money only. Transfers, refunds, rewards, loans and
+            credit limit changes are not income. <strong className="text-ink">Spending</strong> is purchases, interest and fees,
+            minus refunds and reimbursements, counted when you buy. Paying a card later is not counted again. Cash moving in and
+            out of your bank accounts is shown separately below.
           </InfoTip>
         </div>
         <span

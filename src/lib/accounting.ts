@@ -186,12 +186,12 @@ export const INCOME_TREATMENT_LABELS: Record<IncomeTreatment, string> = {
 
 export const INCOME_TREATMENT_HINTS: Record<IncomeTreatment, string> = {
   income: 'Counts as income.',
-  refund: 'Reduces spending in its category — not income.',
-  reimbursement: 'Reduces your share of spending — not income.',
-  reward: 'Treated as a rebate that reduces spending — not income.',
-  transfer: 'Your own money arriving from outside the app — not income.',
-  loan: 'Borrowed money — cash in, not income.',
-  adjustment: 'Corrects a balance only — not income or spending.',
+  refund: 'Reduces spending in its category. Not income.',
+  reimbursement: 'Reduces your share of spending. Not income.',
+  reward: 'Treated as a rebate that reduces spending. Not income.',
+  transfer: 'Your own money arriving from an account not tracked here. Not income.',
+  loan: 'Borrowed money. Cash in, not income.',
+  adjustment: 'Corrects a balance only. Not income or spending.',
   credit_limit: 'Not money. Change the card’s limit from the account instead.',
 };
 
@@ -559,7 +559,7 @@ export function previewTransfer(
 /** How a transfer kind affects the headline metrics — shown under the form so nothing is a surprise. */
 export const TRANSFER_KIND_EFFECT: Record<TransferKind, string> = {
   transfer: 'Moves money between your own accounts. Not income or spending.',
-  card_payment: 'Pays down the card. Not spending — the purchases were already counted when you made them.',
+  card_payment: 'Pays down the card. Not spending, because the purchases were counted when you made them.',
   loan_repayment: 'Reduces the loan. Any interest or fees you enter count as spending; principal does not.',
   loan_disbursement: 'Borrowed money arriving. Cash in, but not income.',
   cash_advance: 'Cash drawn on the card. The card balance owed goes up; not income.',

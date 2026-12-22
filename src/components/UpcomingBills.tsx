@@ -268,7 +268,7 @@ export function UpcomingBills({
                 key={occKey(b)}
                 onMouseEnter={() => setHovered(b.entry.id)}
                 onMouseLeave={() => setHovered(null)}
-                title={`${b.entry.name} — ${shortDate(b.dueDate, locale)}`}
+                title={`${b.entry.name}, ${shortDate(b.dueDate, locale)}`}
                 className={`absolute top-[14px] h-[11px] w-[11px] -translate-x-1/2 rounded-full ring-2 ring-[var(--color-raised)] transition-transform duration-200 ${STATUS[b.status].dot} ${
                   hovered === b.entry.id ? 'scale-150' : ''
                 }`}

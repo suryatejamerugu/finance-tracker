@@ -55,7 +55,7 @@ export function SyncBadge({ sync, compact }: { sync: ReturnType<typeof useSync>;
 
   if (!sync.connected) {
     const title =
-      "Backs up to a private, hidden folder inside whichever Google account you sign in with — it can't see or touch anything else in that Drive.";
+      "Backs up to a hidden app folder in the Google Drive you sign in with. The app can't see your other Drive files.";
     return compact ? (
       <button type="button" onClick={() => void sync.connect()} title={title} aria-label="Back up to Drive" className={iconBtn}>
         <CloudUpload size={16} strokeWidth={1.8} />
@@ -130,14 +130,14 @@ export function SyncBadge({ sync, compact }: { sync: ReturnType<typeof useSync>;
             <p className="text-[11px] text-faint">Signed in as</p>
             <p className="truncate text-[13.5px] font-medium">{sync.email ?? 'Unknown account'}</p>
             <p className="mt-2 text-[11.5px] text-faint">
-              Backed up to a private, hidden folder inside this Google account's Drive — not a
-              folder you pick, and not visible in that account's normal Drive file list.
+              Backed up to a hidden app folder in this account's Google Drive. It doesn't appear
+              in your regular Drive files.
             </p>
             {sync.error && (
               <>
                 <p className="mt-2 text-[12px] text-over">{sync.error}</p>
                 <p className="mt-1 text-[11.5px] text-faint">
-                  Retrying automatically for a bit — nothing on this device is lost either way.
+                  Retrying automatically. Nothing on this device is lost.
                   Tap Sync now to try immediately.
                 </p>
               </>
@@ -156,10 +156,9 @@ export function SyncBadge({ sync, compact }: { sync: ReturnType<typeof useSync>;
 
             <div className="mt-4 border-t border-rule pt-3">
               <p className="text-[11.5px] leading-relaxed text-faint">
-                Want to use a different Google account, or hand this device off to someone else?{' '}
-                <strong className="text-ink">Switch account</strong> signs out of this one and opens
-                Google's sign-in so you can pick another — everything already on this device goes
-                with you and uploads fresh to whichever account you choose next.
+                To use a different Google account, choose{' '}
+                <strong className="text-ink">Switch account</strong>. The data on this device is then
+                backed up to the account you pick. The old backup stays where it is.
               </p>
               <div className="mt-2.5 flex gap-2">
                 <button

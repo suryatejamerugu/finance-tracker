@@ -450,7 +450,7 @@ function planFindings(data: Dataset, movements: Movement[], homeCurrency: string
       type: 'credit-limit-as-income',
       rows: [{ table: 'incomes', id: i.id, name: i.name, date: i.date, amount: i.amount, account: acctName(i.accountId) }],
       original: 'Income (source: Credit Limit Increased)',
-      proposed: 'Credit limit change — not money, moves no balance',
+      proposed: 'Credit limit change. Not money, and moves no balance.',
       reason:
         'A higher limit is not money arriving. It is already excluded from income; confirming also stops it adding to this account’s balance. Check the card’s credit limit in its settings afterwards.',
       impact: {
@@ -499,7 +499,7 @@ function planFindings(data: Dataset, movements: Movement[], homeCurrency: string
       ],
       original: `${MOVEMENT_LABELS[expMove?.kind ?? 'expense']} from ${fromAcct?.name ?? '?'} + ${MOVEMENT_LABELS[incMove.kind]} into ${toAcct?.name ?? '?'}`,
       proposed: toCard && !isCashAccount(fromAcct) ? 'One transfer' : toCard ? 'One credit card payment' : 'One internal transfer',
-      reason: `Same amount left ${fromAcct?.name ?? 'one account'} and arrived in ${toAcct?.name ?? 'another'} ${daysBetween(exp.date, inc.date) === 0 ? 'the same day' : `${daysBetween(exp.date, inc.date)} day(s) apart`} — one movement recorded twice, counted as both spending and money in.`,
+      reason: `Same amount left ${fromAcct?.name ?? 'one account'} and arrived in ${toAcct?.name ?? 'another'} ${daysBetween(exp.date, inc.date) === 0 ? 'the same day' : `${daysBetween(exp.date, inc.date)} days apart`}. It may be one movement recorded twice, counted as both spending and money in.`,
       impact: {
         balances: [],
         income: -(incMove.income ?? 0),
@@ -929,7 +929,7 @@ const money = (c: Cents, cur: string) => {
 export function formatRepairReport(plan: RepairPlan): string {
   const L: string[] = [];
   const s = plan.summary;
-  L.push('# Finance Tracker — data repair dry run', '', `Generated ${new Date(plan.generatedAt).toISOString()}. Nothing has been changed.`, '');
+  L.push('# Finance Tracker data repair preview', '', `Generated ${new Date(plan.generatedAt).toISOString()}. Nothing has been changed.`, '');
   L.push(
     `- Duplicate groups: ${s.duplicateGroups} (${s.readyGroups} ready, ${s.duplicateGroups - s.readyGroups} need a decision)`,
     `- Transactions whose category/source id would be rewritten: ${s.affectedTransactions}`,
@@ -941,7 +941,7 @@ export function formatRepairReport(plan: RepairPlan): string {
   L.push('## Duplicate groups', '');
   if (!plan.groups.length) L.push('None found.', '');
   for (const g of plan.groups) {
-    L.push(`### ${g.table === 'categories' ? 'Budget category' : 'Income source'}: ${g.name} — ${g.status === 'ready' ? 'ready' : 'NEEDS DECISION'}`);
+    L.push(`### ${g.table === 'categories' ? 'Budget category' : 'Income source'}: ${g.name} (${g.status === 'ready' ? 'ready' : 'needs a decision'})`);
     L.push(`Canonical id: \`${g.canonicalId}\``);
     for (const m of g.members) {
       const refs = `${m.refs.expenses} expenses, ${m.refs.incomes} incomes, ${m.refs.transfers} transfers, ${m.refs.recurring} recurring`;
@@ -955,14 +955,14 @@ export function formatRepairReport(plan: RepairPlan): string {
     const recent = [...combined.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 3);
     if (recent.length) L.push(`- After merge: ${recent.map(([k, v]) => `${k.split(' ')[1]} ${money(v, k.split(' ')[0])}`).join(' · ')}`);
     if (g.mergedBudgets) L.push(`- Budget after merge: ${Object.entries(g.mergedBudgets).map(([c, v]) => money(v, c)).join(', ') || 'none'}`);
-    for (const c of g.budgetConflicts) L.push(`- CONFLICT: ${c.currency} budgets differ (${c.values.map((v) => money(v, c.currency)).join(' vs ')}) — choose one before merging.`);
+    for (const c of g.budgetConflicts) L.push(`- CONFLICT: ${c.currency} budgets differ (${c.values.map((v) => money(v, c.currency)).join(' vs ')}). Choose one before merging.`);
     if (g.settingConflict) L.push(`- CONFLICT: ${g.settingConflict}`);
     L.push('');
   }
   L.push('## Orphaned references', '');
   if (!plan.orphans.length) L.push('None found.', '');
   for (const o of plan.orphans) {
-    L.push(`- ${o.table} "${o.rowName}" ${o.date ?? ''} → ${o.reason === 'deleted' ? `deleted "${o.deletedName}"` : `missing id ${o.missingId}`}: ${o.reconnectTo ? `reconnect to \`${o.reconnectTo}\`` : 'UNRESOLVED — needs your review'}`);
+    L.push(`- ${o.table} "${o.rowName}" ${o.date ?? ''} → ${o.reason === 'deleted' ? `deleted "${o.deletedName}"` : `missing id ${o.missingId}`}: ${o.reconnectTo ? `reconnect to \`${o.reconnectTo}\`` : 'unresolved, needs your review'}`);
   }
   L.push('', '## Transactions to review', '');
   if (!plan.findings.length) L.push('None found.', '');
@@ -979,7 +979,7 @@ export function formatRepairReport(plan: RepairPlan): string {
   L.push('## Income sources that are no longer counted as income', '');
   if (!plan.ruleImpacts.length) L.push('None.', '');
   for (const r of plan.ruleImpacts) {
-    L.push(`- ${r.sourceName}: treated as ${r.treatment}${r.derived ? ' (built-in default — change it per source if this is wrong)' : ''}; ${r.rows} row(s); ${Object.entries(r.notIncome).map(([c, v]) => money(v, c)).join(', ')}`);
+    L.push(`- ${r.sourceName}: treated as ${r.treatment}${r.derived ? ' (built-in default; change it per source if this is wrong)' : ''}; ${r.rows} row(s); ${Object.entries(r.notIncome).map(([c, v]) => money(v, c)).join(', ')}`);
   }
   L.push('', '## Totals before → after repair (ready groups and reconnections only)', '');
   for (const [c, t] of Object.entries(plan.totals)) {

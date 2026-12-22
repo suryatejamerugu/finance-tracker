@@ -103,7 +103,7 @@ export function FinancialOrbit({
     <SpatialCard ref={cardRef} aria-labelledby="orbit-title" className="flex h-full flex-col overflow-hidden p-5 sm:p-6">
       <CardHeader
         id="orbit-title"
-        eyebrow="Signature view"
+        eyebrow="This month"
         title="Financial Orbit"
         action={<span className="rounded-full border border-rule px-2.5 py-1 text-[11px] text-faint">{fmt.currency}</span>}
       />

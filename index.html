@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Finance Tracker</title>
-    <meta name="description" content="A private budget tracker. Your numbers stay in your own Google Drive." />
+    <meta name="description" content="A private budget tracker that keeps your data in your browser, with optional backup to your own Google Drive." />
     <meta name="theme-color" content="#070910" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -25,13 +25,13 @@
     />
     <!--
       Google Identity Services is intentionally NOT loaded here. It's injected
-      by src/sync/google.ts only when a visitor actually uses "Back up to
-      Drive" (or, for a returning user who already connected, once to
-      silently refresh their token) — so someone who never touches that
-      feature never has their browser contact a Google domain at all.
+      by src/sync/google.ts only when a visitor uses "Back up to Drive" (or,
+      for a returning user who already connected, to refresh their token).
+      The fonts above do still come from Google Fonts on every visit; the
+      Privacy Policy says so.
     -->
     <script>
-      // Applied before first paint — mirrors src/lib/prefs.ts so a reload
+      // Applied before first paint. Mirrors src/lib/prefs.ts so a reload
       // never flashes the wrong theme or plays motion a user turned off.
       (function () {
         var root = document.documentElement;

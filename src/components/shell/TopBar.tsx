@@ -89,7 +89,7 @@ export function TopBar({
         <div className="intro-fade flex justify-start" style={{ ['--i' as string]: 2 }}>
           <SyncBadge sync={sync} compact />
         </div>
-        <Link href="/" aria-label="Finance Tracker — overview" className="rounded-xl no-underline">
+        <Link href="/" aria-label="Finance Tracker overview" className="rounded-xl no-underline">
           <BrandLockup compact />
         </Link>
         <div className="intro-fade flex justify-end gap-2" style={{ ['--i' as string]: 2 }}>
@@ -103,7 +103,7 @@ export function TopBar({
 
       {/* Tablet / desktop */}
       <div className="hidden items-center justify-between gap-4 md:flex">
-        <Link href="/" aria-label="Finance Tracker — overview" className="rounded-xl no-underline">
+        <Link href="/" aria-label="Finance Tracker overview" className="rounded-xl no-underline">
           <BrandLockup />
         </Link>
         <div className="intro-fade flex items-center gap-2" style={{ ['--i' as string]: 4 }}>

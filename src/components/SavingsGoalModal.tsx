@@ -134,14 +134,14 @@ export function SavingsGoalModal({
               aria-label="Link to an account"
               className="w-full rounded-lg border border-rule bg-transparent px-3 py-2.5 text-[15px] outline-none focus:border-brand"
             >
-              <option value="">No account — track manually</option>
+              <option value="">No account (track it yourself)</option>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>
               ))}
             </select>
             <p className="mt-1.5 text-[11.5px] leading-relaxed text-faint">
               {accountId
-                ? "Progress is derived from this account's balance, not typed in — see the goal's card for how."
+                ? "Progress follows this account's balance."
                 : "Leave unlinked to track progress by typing in a number yourself, like a budget."}
             </p>
           </div>
@@ -161,9 +161,8 @@ export function SavingsGoalModal({
                 />
               </div>
               <p className="mt-1.5 text-[11.5px] leading-relaxed text-faint">
-                Cash, an envelope, a savings account you're not tracking here — however you're
-                actually setting the money aside. Update this any time; it also has a quick inline
-                field right on the goal's card.
+                For money set aside outside the app, like cash or an account you don't track here.
+                Update it any time, here or on the goal's card.
               </p>
             </div>
           )}
@@ -178,7 +177,7 @@ export function SavingsGoalModal({
               className="w-full rounded-lg border border-rule bg-transparent px-3 py-2.5 text-[15px] outline-none focus:border-brand disabled:opacity-60"
             >
               {CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>{c.code} — {c.name}</option>
+                <option key={c.code} value={c.code}>{c.code} · {c.name}</option>
               ))}
             </select>
           </div>

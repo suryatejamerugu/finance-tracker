@@ -95,7 +95,7 @@ export function DataHealthSheet({ onChanged, onClose }: { onChanged: () => void;
     try {
       const r = await applyRepair({ approvedFindings: approved, budgetChoices, settingChoices, skipGroups, skipOrphans });
       onChanged();
-      setResult(r.writes ? `Done — ${r.writes} row(s) updated. A backup was saved first; you can undo below.` : 'Nothing needed changing.');
+      setResult(r.writes ? `Done. ${r.writes} ${r.writes === 1 ? 'row' : 'rows'} updated. A backup was saved first, and you can undo below.` : 'Nothing needed changing.');
       setConfirming(false);
       setApproved(new Set());
       await refresh();
@@ -111,7 +111,7 @@ export function DataHealthSheet({ onChanged, onClose }: { onChanged: () => void;
     try {
       await undoRepair(b.id);
       onChanged();
-      setResult('Repair undone — every row it touched is back as it was.');
+      setResult('Repair undone. Every row it changed is back as it was.');
       await refresh();
     } catch (e) {
       setResult(e instanceof Error ? e.message : 'Undo failed.');
@@ -130,7 +130,7 @@ export function DataHealthSheet({ onChanged, onClose }: { onChanged: () => void;
           <div className="flex items-center justify-between border-b border-rule px-5 py-4">
             <div>
               <h2 className="text-[15px] font-medium">Data health</h2>
-              <p className="text-[12px] text-muted">Dry run — nothing changes until you press Apply.</p>
+              <p className="text-[12px] text-muted">Preview only. Nothing changes until you select Apply.</p>
             </div>
             <button type="button" onClick={requestClose} aria-label="Close" className="-m-2 p-2 text-[16px] text-muted hover:text-ink">
               ✕
@@ -167,8 +167,8 @@ export function DataHealthSheet({ onChanged, onClose }: { onChanged: () => void;
               <section aria-labelledby="dh-groups">
                 <h3 id="dh-groups" className="mb-2 text-[13.5px] font-medium">Duplicate categories and income sources</h3>
                 <p className="mb-3 text-[12px] text-muted">
-                  Each group is merged into the row marked <b>keep</b>. Transactions are re-pointed (only their category/source changes — amounts,
-                  dates, accounts and notes stay), and the duplicates are archived, not deleted.
+                  Each group is merged into the row marked <b>keep</b>. Transactions move to that row. Only their category or source changes;
+                  amounts, dates, accounts and notes stay the same. Duplicates are archived, not deleted.
                 </p>
                 <ul className="space-y-3">
                   {plan.groups.map((g) => (
@@ -215,7 +215,7 @@ export function DataHealthSheet({ onChanged, onClose }: { onChanged: () => void;
                           {o.rowName} <span className="text-faint">· {o.date ?? 'no date'}</span>
                         </div>
                         <div className="text-[11.5px] text-muted">
-                          {o.reason === 'deleted' ? `Category “${o.deletedName}” was deleted` : 'Category no longer exists'} —{' '}
+                          {o.reason === 'deleted' ? `Category “${o.deletedName}” was deleted` : 'Category no longer exists'}:{' '}
                           {coveredBy.has(o.missingId)
                             ? `handled by the “${coveredBy.get(o.missingId)}” merge above`
                             : o.reconnectTo
@@ -280,7 +280,7 @@ export function DataHealthSheet({ onChanged, onClose }: { onChanged: () => void;
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-[11.5px] text-faint">Merging only moves transactions between cards — totals should not change.</p>
+                <p className="mt-1 text-[11.5px] text-faint">Merging only moves transactions between categories. Totals should not change.</p>
               </section>
             )}
 
@@ -404,7 +404,7 @@ function GroupCard({
       {!skipped &&
         g.budgetConflicts.map((c) => (
           <fieldset key={c.currency} className="mt-2">
-            <legend className="text-[11.5px] text-amber">The {c.currency} budgets differ — which one should the merged category keep?</legend>
+            <legend className="text-[11.5px] text-amber">The {c.currency} budgets differ. Which one should the merged category keep?</legend>
             <div className="mt-1 flex flex-wrap gap-3">
               {c.values.map((v) => (
                 <label key={v} className="flex items-center gap-1.5 text-[12px]">
@@ -417,7 +417,7 @@ function GroupCard({
         ))}
       {!skipped && g.settingConflict && (
         <label className="mt-2 block text-[11.5px] text-amber">
-          {g.settingConflict} — keep:
+          {g.settingConflict}. Keep:
           <select className="ml-2 rounded-lg border border-rule bg-raised px-2 py-1 text-[12px] text-ink" value={setting ?? ''} onChange={(e) => onSetting(e.target.value)}>
             <option value="" disabled>
               Choose…

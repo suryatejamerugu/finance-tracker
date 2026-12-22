@@ -115,7 +115,7 @@ export function RecentActivity({
 
       {rows.length === 0 && presence.length === 0 ? (
         <EmptyState icon={<ReceiptText size={18} />}>
-          {tab === 'All' ? 'Nothing logged yet — the + in the dock adds your first expense.' : `No ${tab.toLowerCase()} logged in ${currency} yet.`}
+          {tab === 'All' ? 'Nothing logged yet. Use + in the dock to add your first expense.' : `No ${tab.toLowerCase()} logged in ${currency} yet.`}
         </EmptyState>
       ) : (
         <ul className="-mx-2 mt-3 max-h-[440px] flex-1 overflow-y-auto pr-1" aria-label="Recent transactions">

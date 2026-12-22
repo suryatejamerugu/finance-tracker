@@ -226,7 +226,7 @@ export function EditNameColorModal({
                 >
                   {fixingBalance
                     ? 'Use the starting amount instead'
-                    : "Owed/available not matching your card? Set what you owe right now"}
+                    : "Owed or available amount wrong? Set what you owe now"}
                 </button>
               )}
 
@@ -246,9 +246,9 @@ export function EditNameColorModal({
                     <span className="shrink-0 text-[12px] text-faint">owed right now</span>
                   </div>
                   <p className="mt-1.5 text-[11.5px] text-faint">
-                    Check your card's real balance (your bank's app or statement) and enter it
-                    here — the app corrects its starting point to match. Nothing about your past
-                    expenses, income, or transfers changes.
+                    Enter the balance from your bank's app or statement. The app changes this card's
+                    starting balance to match. Past expenses, income and transfers don't change.
+                    To keep a record of the difference instead, use Reconcile in the Wallet.
                   </p>
                 </div>
               )}
@@ -289,9 +289,8 @@ export function EditNameColorModal({
                 />
               </div>
               <p className="text-[11.5px] text-faint">
-                Statement day (left) and payment due day (right) — day of month, 1–31. Used to
-                work out what's actually due for the current billing cycle versus new spending
-                that isn't billed yet.
+                Statement day (left) and payment due day (right), as days of the month from 1 to 31.
+                They separate what's due this cycle from new charges that aren't billed yet.
               </p>
             </div>
           )}
@@ -308,7 +307,7 @@ export function EditNameColorModal({
               <span className="mb-1.5 block text-[12px] text-faint">Currency</span>
               {currencyField.locked ? (
                 <p className="text-[13px] text-muted">
-                  {currencyField.value} — locked because this account already has transactions.
+                  {currencyField.value}. Locked because this account already has transactions.
                   Historical amounts stay correct only if the currency they were logged in never
                   changes.
                 </p>
@@ -320,7 +319,7 @@ export function EditNameColorModal({
                   className="w-full rounded-lg border border-rule bg-transparent px-3 py-2.5 text-[15px] outline-none focus:border-brand"
                 >
                   {CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>{c.code} — {c.name}</option>
+                    <option key={c.code} value={c.code}>{c.code} · {c.name}</option>
                   ))}
                 </select>
               )}

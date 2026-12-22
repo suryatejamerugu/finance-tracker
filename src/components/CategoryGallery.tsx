@@ -11,7 +11,7 @@ import { CATEGORY_KIND_LABELS } from '../lib/accounting';
 import { EditNameColorModal } from './EditNameColorModal';
 import { CategoriesModal } from './CategoriesModal';
 
-const TABS = ['This Month', 'Last Month'] as const;
+const TABS = ['This month', 'Last month'] as const;
 type Tab = (typeof TABS)[number];
 type State = CategoryStatus['state'];
 
@@ -52,7 +52,7 @@ export function CategoryGallery({
 }) {
   const { locale } = settings;
   const money = (c: number) => formatMoney(c, { currency, locale });
-  const [tab, setTab] = useState<Tab>('This Month');
+  const [tab, setTab] = useState<Tab>('This month');
   const [editing, setEditing] = useState<Category | null>(null);
   const [managing, setManaging] = useState<'income' | 'expense' | null>(null);
   const [drawn, setDrawn] = useState(false);
@@ -62,7 +62,7 @@ export function CategoryGallery({
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const arrangeButton = useRef<HTMLButtonElement>(null);
-  const isThis = tab === 'This Month';
+  const isThis = tab === 'This month';
   const byId = new Map(statuses.map((s) => [s.category.id, s]));
   const orderedIds = (() => {
     const ids = statuses.map((s) => s.category.id);
@@ -78,7 +78,7 @@ export function CategoryGallery({
   }, []);
 
   async function remove(name: string, id: string) {
-    if (!window.confirm(`Delete "${name}"? Its past expenses stay in your ledger but will show as Uncategorised.`)) return;
+    if (!window.confirm(`Delete "${name}"? Its past expenses stay in your ledger but will show as Uncategorized.`)) return;
     await softDelete('categories', id);
     onChanged();
   }
@@ -145,7 +145,7 @@ export function CategoryGallery({
           <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-accent/30 bg-brand-soft/40 px-3.5 py-2 text-[12.5px] text-muted" role="status">
             <GripVertical size={14} className="text-brand" aria-hidden="true" />
             <span>
-              Drag cards to rearrange — press and hold on touch screens. With a keyboard: Tab to a card, Space to pick it up,
+              Drag cards to rearrange. On touch screens, press and hold first. With a keyboard: Tab to a card, Space to pick it up,
               arrow keys to move, Space to drop.
             </span>
             {savedNote && <span className="font-medium text-under">{savedNote} ✓</span>}

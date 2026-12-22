@@ -17,7 +17,7 @@ export function Footer() {
         <div className="text-center sm:text-left">
           <BrandLockup compact />
           <p className="mt-2.5 text-[11.5px] text-faint">
-            © {new Date().getFullYear()} · Private by design — your numbers stay on your device.
+            © {new Date().getFullYear()} · Your data stays on your device unless you turn on Drive backup.
           </p>
         </div>
 
@@ -37,7 +37,7 @@ export function Footer() {
               className="btn-glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5"
             >
               <Mail size={12} strokeWidth={1.8} aria-hidden="true" />
-              Found a bug or have a suggestion?
+              Send feedback
             </a>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:justify-end">

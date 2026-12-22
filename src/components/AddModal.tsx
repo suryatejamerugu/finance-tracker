@@ -231,7 +231,7 @@ export function AddModal({
           return;
         }
         if (!effectiveTransferKind) {
-          setError(`Choose what this is — money moving from a credit card can be a cash advance or a refund of a credit balance.`);
+          setError('Choose what this is. Money moving out of a credit card can be a cash advance or a refund of a credit balance.');
           return;
         }
         const loanParts = effectiveTransferKind === 'loan_repayment';
@@ -375,7 +375,7 @@ export function AddModal({
                 ))}
               </select>
               {expenseKind === 'adjustment' && (
-                <span className="mt-1 block text-[11.5px] text-faint">Corrects the account balance only — not counted as spending or in any budget.</span>
+                <span className="mt-1 block text-[11.5px] text-faint">Corrects the account balance only. Not counted as spending or in any budget.</span>
               )}
             </label>
           )}
@@ -399,7 +399,7 @@ export function AddModal({
               <label className="block">
                 <span className="mb-1 block text-[12px] text-faint">Counts as</span>
                 <select value={incomeKind} onChange={(e) => setIncomeKind(e.target.value as IncomeTreatment | '')} aria-label="Counts as" className={field}>
-                  <option value="">Same as the source — {INCOME_TREATMENT_LABELS[sourceDefault]}</option>
+                  <option value="">Same as the source: {INCOME_TREATMENT_LABELS[sourceDefault]}</option>
                   {INCOME_TREATMENTS.map((t) => (
                     <option key={t} value={t}>{INCOME_TREATMENT_LABELS[t]}</option>
                   ))}
@@ -464,8 +464,8 @@ export function AddModal({
           )}
           {kind === 'transfer' && fromCurrency && toAccounts.length <= 1 && (
             <p className="text-[12px] text-faint">
-              No other {fromCurrency} account to transfer to yet — cross-currency transfers aren't
-              supported directly. Log an expense here and an income on the other account instead.
+              There is no other {fromCurrency} account to transfer to. Transfers can't change currency, so
+              log an expense here and an income on the other account instead.
             </p>
           )}
 
@@ -492,7 +492,7 @@ export function AddModal({
               {effectiveTransferKind ? (
                 <p className="mt-1.5 text-[11.5px] text-faint">{TRANSFER_KIND_EFFECT[effectiveTransferKind]}</p>
               ) : (
-                <p className="mt-1.5 text-[11.5px] text-amber">Money leaving a credit card could be a cash advance or the issuer refunding a credit balance — choose which.</p>
+                <p className="mt-1.5 text-[11.5px] text-amber">Money leaving a credit card could be a cash advance or the issuer refunding a credit balance. Choose which.</p>
               )}
 
               {effectiveTransferKind === 'loan_repayment' && (
@@ -502,7 +502,7 @@ export function AddModal({
                   <p className="col-span-2 text-[11.5px] text-faint">
                     {interest.trim() || fees.trim()
                       ? `Principal ${formatMoney(Math.max(0, Math.abs(cents ?? 0) - charges), { currency: rowCurrency })} reduces the loan; the rest is spending.`
-                      : 'Leave blank if you don’t know the split — the full payment then reduces the loan and nothing is invented.'}
+                      : 'Leave blank if you don’t know the split. The full payment then reduces the loan.'}
                   </p>
                 </div>
               )}
@@ -517,7 +517,7 @@ export function AddModal({
               {editing && (
                 <label className="mt-2 flex items-center gap-2 text-[12.5px] text-muted">
                   <input type="checkbox" checked={reversed} onChange={(e) => setReversed(e.target.checked)} className="accent-[var(--color-accent)]" />
-                  Reversed / bounced — keep it in history but undo its effect on balances
+                  Reversed or bounced: keep it in history but remove its effect on balances
                 </label>
               )}
 
@@ -571,7 +571,7 @@ export function AddModal({
               className={field}
             >
               {CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>{c.code} — {c.name}</option>
+                <option key={c.code} value={c.code}>{c.code} · {c.name}</option>
               ))}
             </select>
           )}

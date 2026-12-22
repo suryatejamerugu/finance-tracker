@@ -110,7 +110,7 @@ export function SavingsGoals({
   const bursting = useGoalCelebrations(rows.filter((r) => r.reached).map((r) => r.g.id));
 
   async function remove(name: string, id: string) {
-    if (!window.confirm(`Delete "${name}"? This only removes the goal — it never touched any account.`)) return;
+    if (!window.confirm(`Delete "${name}"? Only the goal is removed. No account or transaction changes.`)) return;
     await softDelete('savingsGoals', id);
     onChanged();
   }
@@ -143,7 +143,7 @@ export function SavingsGoals({
               </button>
             }
           >
-            No savings goals yet. Set a target — track it by hand, or link it to an account and watch it fill as the balance grows.
+            Create a savings goal and track your progress.
           </EmptyState>
         ) : (
           <div className="-mx-2 mt-4 max-h-[520px] overflow-y-auto">

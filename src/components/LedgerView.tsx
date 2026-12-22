@@ -229,7 +229,7 @@ export function LedgerView({
 
   async function exportAllPdf() {
     const criteria = describeCriteria();
-    const title = criteria ? `Finance Tracker — Full history (filtered)` : 'Finance Tracker — Full history';
+    const title = criteria ? 'Finance Tracker: Full history (filtered)' : 'Finance Tracker: Full history';
     const { exportLedgerPdf } = await import('../lib/exportPdf');
     exportLedgerPdf({ title, locale, entries: filtered, userLabel, criteria });
   }
@@ -383,7 +383,7 @@ export function LedgerView({
             <button
               type="button"
               onClick={() => void exportAllPdf()}
-              title="Every row currently shown below (respects every active filter)."
+              title="Every row shown below, with your filters applied."
               className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
             >
               PDF: filtered ({filtered.length})

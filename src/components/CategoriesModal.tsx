@@ -92,8 +92,8 @@ export function CategoriesModal({
   async function remove(name: string, id: string) {
     const warning =
       kind === 'expense'
-        ? `Delete "${name}"? Its past expenses stay in your ledger but will show as Uncategorised.`
-        : `Delete "${name}"? Past income logged under it stays in your ledger but will show as Uncategorised.`;
+        ? `Delete "${name}"? Its past expenses stay in your ledger but will show as Uncategorized.`
+        : `Delete "${name}"? Past income logged under it stays in your ledger but will show as Uncategorized.`;
     if (!window.confirm(warning)) return;
     await softDelete(kind === 'expense' ? 'categories' : 'incomeCategories', id);
     onChanged();
@@ -188,7 +188,7 @@ export function CategoriesModal({
             )}
             {kind === 'expense' && (
               <p className="mt-2 text-[11.5px] text-faint">
-                New categories start unbudgeted and are added at the end — set a monthly amount from the Budget card.
+                New categories start without a budget and are added at the end. Set a monthly amount on the Budget card.
               </p>
             )}
           </div>
@@ -235,7 +235,7 @@ export function CategoriesModal({
                                 onChanged();
                               }}
                               aria-label={`What ${c.name} counts as`}
-                              title={sourceTreatmentIsDerived(c) ? 'Built-in default for this source — change it if it’s wrong for you' : undefined}
+                              title={sourceTreatmentIsDerived(c) ? 'Built-in default for this source. Change it if it’s wrong for you.' : undefined}
                               className="max-w-[124px] shrink-0 rounded-lg border border-rule bg-transparent px-1.5 py-1 text-[11.5px] text-muted outline-none focus:border-brand"
                             >
                               {INCOME_TREATMENTS.map((t) => (

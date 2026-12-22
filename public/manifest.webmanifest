@@ -1,7 +1,7 @@
 {
   "name": "Finance Tracker",
   "short_name": "Finance Tracker",
-  "description": "A private budget tracker. Your numbers stay in your own Google Drive.",
+  "description": "A private budget tracker that keeps your data in your browser, with optional backup to your own Google Drive.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#070910",

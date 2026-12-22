@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
+  ClipboardCheck,
   ArrowLeftRight,
   BarChart3,
   BookOpen,
@@ -34,7 +35,7 @@ const SECTIONS: Array<{ key: SectionId; label: string; icon: LucideIcon }> = [
   { key: 'budget', label: 'Budget', icon: PieChart },
   { key: 'wallet', label: 'Wallet', icon: WalletCards },
   { key: 'goals', label: 'Goals', icon: Target },
-  { key: 'bills', label: 'Bills', icon: CalendarClock },
+  { key: 'bills', label: 'Upcoming', icon: CalendarClock },
 ];
 
 const PAGES: Array<{ key: 'reports' | 'guide'; href: string; label: string; icon: LucideIcon }> = [
@@ -218,8 +219,9 @@ export function FloatingDock({ onOpenAppearance, onOpenData }: { onOpenAppearanc
                   [
                     { label: 'Budget', icon: PieChart, run: () => go('budget') },
                     { label: 'Goals', icon: Target, run: () => go('goals') },
-                    { label: 'Bills', icon: CalendarClock, run: () => go('bills') },
+                    { label: 'Upcoming', icon: CalendarClock, run: () => go('bills') },
                     { label: 'Reports', icon: BarChart3, run: () => go('reports') },
+                    { label: 'Monthly review', icon: ClipboardCheck, run: () => void navigate('/review') },
                     { label: 'Guide', icon: BookOpen, run: () => go('guide') },
                     { label: 'Full history', icon: History, run: () => dispatchCommand({ type: 'history' }) },
                     { label: 'Your data', icon: Database, run: onOpenData },
