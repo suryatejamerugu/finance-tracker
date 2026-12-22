@@ -7,11 +7,11 @@ import {
   availableCurrencies,
   balanceSheet,
   categoryStatusesFrom,
-  donutFrom,
   goalAllocations,
   live,
   monthlySeries,
   monthSummaryFrom,
+  spendingBreakdown,
   upcomingBills,
 } from '../lib/selectors';
 import { buildMovements } from '../lib/accounting';
@@ -153,7 +153,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const categoryStatuses = categoryStatusesFrom(data.categories, movements, month, currency);
   const accountStatuses = accountStatusesFrom(data.accounts, movements);
   const summary = monthSummaryFrom(categoryStatuses, movements, month, currency);
-  const slices = donutFrom(data.categories, movements, month, currency);
+  const breakdown = spendingBreakdown(data.categories, movements, month, currency);
 
   const isEmpty = data.expenses.length === 0 && data.incomes.length === 0 && data.transfers.length === 0;
   const allocations = goalAllocations(liveSavingsGoals, accountStatuses);
@@ -224,7 +224,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           <FinancialOrbit data={orbitData} fmt={fmt} onNavigate={scrollToSection} />
         </Cell>
         <Cell section="overview" index={5} className="col-span-2 md:col-span-6 lg:col-span-5">
-          <SpendDonut slices={slices} total={summary.spent} currency={currency} settings={settings} hideBalances={hideBalances} />
+          <SpendDonut breakdown={breakdown} currency={currency} settings={settings} hideBalances={hideBalances} />
         </Cell>
 
         <Cell id="activity" index={6} className="col-span-2 md:col-span-6 lg:col-span-7">

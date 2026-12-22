@@ -20,7 +20,6 @@ import {
   buildMovements,
   categoryUsage,
   scope,
-  spendingByCategory,
   totalsOf,
   type Movement,
   type Totals,
@@ -594,24 +593,72 @@ export function donutByCategory(
   return resolveDistinctColors(slices);
 }
 
-/** Donut slices from the accounting engine: net spending per category this month. */
+export interface BreakdownSlice {
+  /** Canonical category id, or 'none' for uncategorised spending. */
+  id: string;
+  name: string;
+  /** Gross spending (purchases, interest, fees) in this category, in cents. */
+  value: Cents;
+  /** Refunds, reimbursements and rewards credited back to this category (positive cents). */
+  credits: Cents;
+  color: string;
+}
+
+export interface SpendingBreakdown {
+  /** Largest first. Shares are of `gross`, so the arcs always add up to 100%. */
+  slices: BreakdownSlice[];
+  gross: Cents;
+  credits: Cents;
+  /** gross − credits: exactly the dashboard's "Spending" figure for the month. */
+  net: Cents;
+}
+
+/**
+ * The spending breakdown, from the accounting engine. Slices are GROSS
+ * spending per canonical category, so a refund never makes a slice
+ * negative or silently shrinks another one's share; refunds and other
+ * credits are reported once, separately, and gross − credits is the net
+ * figure the dashboard shows. Rows are keyed by category id, and a deleted
+ * duplicate resolves to its live category first (accounting.canonicalAliases),
+ * so the same category can never appear twice.
+ */
+export function spendingBreakdown(
+  categories: Category[],
+  movements: Movement[],
+  month: ISOMonth,
+  currency: string,
+): SpendingBreakdown {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const gross = new Map<string, Cents>();
+  const credits = new Map<string, Cents>();
+  for (const m of scope(movements, currency, month)) {
+    if (m.spending === 0) continue;
+    const key = m.categoryId ?? 'none';
+    const bucket = m.spending > 0 ? gross : credits;
+    bucket.set(key, (bucket.get(key) ?? 0) + Math.abs(m.spending));
+  }
+  const slices = [...gross.entries()]
+    .map(([id, cents]) => ({
+      id,
+      name: byId.get(id)?.name ?? 'Uncategorized',
+      value: cents,
+      credits: credits.get(id) ?? 0,
+      color: byId.get(id)?.color ?? '#9A9DA3',
+    }))
+    .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+  const g = sum([...gross.values()], (v) => v);
+  const c = sum([...credits.values()], (v) => v);
+  return { slices: resolveDistinctColors(slices), gross: g, credits: c, net: g - c };
+}
+
+/** Donut slices (dollars) — kept for callers that want the older shape; built from spendingBreakdown. */
 export function donutFrom(
   categories: Category[],
   movements: Movement[],
   month: ISOMonth,
   currency: string,
 ): Array<{ name: string; value: number; color: string }> {
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const totals = spendingByCategory(scope(movements, currency, month));
-  const slices = [...totals.entries()]
-    .map(([id, cents]) => ({
-      name: byId.get(id)?.name ?? 'Uncategorised',
-      value: cents / 100,
-      color: byId.get(id)?.color ?? '#9A9DA3',
-    }))
-    .filter((s) => s.value > 0)
-    .sort((a, b) => b.value - a.value);
-  return resolveDistinctColors(slices);
+  return spendingBreakdown(categories, movements, month, currency).slices.map((s) => ({ name: s.name, value: s.value / 100, color: s.color }));
 }
 
 export interface UpcomingBill {

@@ -3,13 +3,22 @@ import type { Cents, ISODate, ISOMonth } from '../types';
 /** The one placeholder every "hide balances" display swaps in for a real figure, so a masked amount always looks the same regardless of which component rendered it. */
 export const HIDDEN_AMOUNT = '••••';
 
-/** '12.34' or '12' or '$12.34' -> 1234. Returns null if it isn't a number. */
+/**
+ * '12.34' or '12' or '$12.34' or '₹1,23,456.78' -> cents. Returns null if it
+ * isn't a number. Parsed from the decimal STRING, never through a float
+ * multiply, so '1.005' is exactly 101 cents (half rounds away from zero)
+ * rather than the 100 that 1.005 * 100 = 100.49999… would give.
+ */
 export function parseAmount(input: string): Cents | null {
   const cleaned = input.replace(/[^0-9.\-]/g, '').trim();
-  if (!cleaned || cleaned === '-' || cleaned === '.') return null;
-  const value = Number(cleaned);
-  if (!Number.isFinite(value)) return null;
-  return Math.round(value * 100);
+  const m = /^(-?)(\d*)(?:\.(\d*))?$/.exec(cleaned);
+  if (!m || (!m[2] && !m[3])) return null;
+  const [, sign, whole, frac = ''] = m;
+  const digits = (frac + '000').slice(0, 3);
+  let cents = Number(whole || '0') * 100 + Number(digits.slice(0, 2));
+  if (Number(digits[2]) >= 5) cents += 1;
+  if (!Number.isSafeInteger(cents)) return null;
+  return sign && cents !== 0 ? -cents : cents;
 }
 
 /**

@@ -8,6 +8,7 @@ import { ProgressRing } from '../ui/ProgressRing';
 import { Sparkline } from '../ui/Sparkline';
 import { SpatialCard } from '../ui/SpatialCard';
 import { InfoTip } from '../ui/InfoTip';
+import { compareToPrevious } from '../../lib/compare';
 
 export interface Fmt {
   currency: string;
@@ -15,33 +16,41 @@ export interface Fmt {
   hidden: boolean;
 }
 
-function delta(current: number, previous: number): { pct: number; dir: 'up' | 'down' | 'flat' } | null {
-  if (current === 0 && previous === 0) return null;
-  if (previous === 0) return null;
-  const pct = Math.round(((current - previous) / Math.abs(previous)) * 100);
-  return { pct: Math.abs(pct), dir: pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat' };
-}
-
 /**
- * Month-over-month change as a chip. Percentage only, never a dollar delta,
- * so it stays meaningful (and doesn't leak a figure) while balances are
- * hidden. `goodWhenUp` decides the color: rising income is good, rising
- * spending isn't.
+ * Month-over-month change as a chip (lib/compare.ts decides the form). A
+ * percentage when it means something; otherwise the amount of change, which
+ * is hidden along with every other figure when balances are hidden.
+ * `goodWhenUp` decides the color: rising income is good, rising spending isn't.
  */
-function DeltaChip({ current, previous, goodWhenUp }: { current: number; previous: number; goodWhenUp: boolean }) {
-  const d = delta(current, previous);
-  if (!d) return <span className="text-[11.5px] text-faint">{current === 0 && previous === 0 ? 'No activity' : 'New this month'}</span>;
-  const good = d.dir === 'flat' ? null : (d.dir === 'up') === goodWhenUp;
-  const Icon = d.dir === 'up' ? ArrowUpRight : d.dir === 'down' ? ArrowDownRight : Minus;
+function DeltaChip({ current, previous, goodWhenUp, fmt }: { current: number; previous: number; goodWhenUp: boolean; fmt: Fmt }) {
+  const c = compareToPrevious(current, previous);
+  if (c.mode === 'none') return <span className="text-[11.5px] text-faint">No activity either month</span>;
+  if (c.mode === 'new') return <span className="text-[11.5px] text-faint" title="Nothing last month to compare with">New this month</span>;
+  const good = c.dir === 'flat' ? null : (c.dir === 'up') === goodWhenUp;
+  const Icon = c.dir === 'up' ? ArrowUpRight : c.dir === 'down' ? ArrowDownRight : Minus;
+  const text =
+    c.mode === 'percent'
+      ? c.lessThanOne
+        ? '<1%'
+        : `${c.pct}%`
+      : fmt.hidden
+        ? c.dir === 'flat'
+          ? 'Same'
+          : c.dir === 'up'
+            ? 'Up'
+            : 'Down'
+        : formatMoney(Math.abs(c.diff), { currency: fmt.currency, locale: fmt.locale });
+  const words = c.dir === 'up' ? 'more than' : c.dir === 'down' ? 'less than' : 'the same as';
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
         good === null ? 'bg-raised/60 text-muted' : good ? 'bg-under-soft text-under' : 'bg-over-soft text-over'
       }`}
-      title="Compared with last month"
+      title={c.mode === 'amount' ? 'Change from last month (a percentage would be misleading here)' : 'Change from last month'}
     >
       <Icon size={12} strokeWidth={2.4} aria-hidden="true" />
-      {d.pct}%<span className="sr-only"> {d.dir === 'up' ? 'more' : d.dir === 'down' ? 'less' : 'change'} than last month</span>
+      <span className="num">{text}</span>
+      <span className="sr-only"> {words} last month</span>
     </span>
   );
 }
@@ -81,7 +90,9 @@ export function NetFlowHero({
   const positive = summary.net >= 0;
   const flow = summary.income + summary.spent;
   const incomeShare = flow > 0 ? summary.income / flow : 0;
-  const savingsRate = summary.income > 0 ? Math.round((summary.net / summary.income) * 100) : null;
+  // The share of income that spending used. Deliberately not called a savings
+  // rate: what was actually saved is the separate "To savings" figure below.
+  const spendShare = summary.income > 0 ? Math.round((summary.spent / summary.income) * 100) : null;
   const labels = monthLabels(month, netHistory.length, locale);
   const prevNet = summary.incomePrev - summary.spentPrev;
 
@@ -120,7 +131,7 @@ export function NetFlowHero({
           className={`figure text-[44px] sm:text-[58px] lg:text-[64px] ${positive ? 'text-ink' : 'text-over'}`}
         />
         <div className="pb-2">
-          <DeltaChip current={summary.net} previous={prevNet} goodWhenUp />
+          <DeltaChip current={summary.net} previous={prevNet} goodWhenUp fmt={fmt} />
         </div>
       </div>
 
@@ -148,11 +159,10 @@ export function NetFlowHero({
             <span className="mx-2 text-faint">·</span>
             Spending <span className="num font-medium text-ink">{hidden ? HIDDEN_AMOUNT : formatMoney(summary.spent, { currency, locale })}</span>
           </span>
-          {savingsRate !== null && (
+          {spendShare !== null && (
             <span className="text-faint">
-              {savingsRate >= 0 ? 'Kept' : 'Overspent'}{' '}
-              <span className={`num font-semibold ${savingsRate >= 0 ? 'text-under' : 'text-over'}`}>{Math.abs(savingsRate)}%</span>{' '}
-              {savingsRate >= 0 ? 'of income' : 'beyond income'}
+              Spending was{' '}
+              <span className={`num font-semibold ${spendShare <= 100 ? 'text-under' : 'text-over'}`}>{spendShare}%</span> of income
             </span>
           )}
         </div>
@@ -166,8 +176,8 @@ export function NetFlowHero({
           <Fact label="Cash in" value={summary.cashIn} fmt={fmt} />
           <Fact label="Debt paid" value={summary.debtPayments} fmt={fmt}
             tip="Credit card payments, loan principal repaid, and anything in a debt-repayment budget category." />
-          <Fact label="Saved" value={summary.savings} fmt={fmt}
-            tip="Transfers into savings or investment accounts, plus anything in a savings budget category." />
+          <Fact label="To savings" value={summary.savings} fmt={fmt}
+            tip="Transfers into savings or investment accounts, plus anything in a savings budget category. This is what you actually moved to savings, which can differ from income minus spending." />
         </dl>
       </div>
     </SpatialCard>
@@ -228,7 +238,7 @@ export function MetricTile({
           </InfoTip>
         </span>
         <span className="hidden sm:block">
-          <DeltaChip current={value} previous={previous} goodWhenUp={isIncome} />
+          <DeltaChip current={value} previous={previous} goodWhenUp={isIncome} fmt={fmt} />
         </span>
       </div>
       <AnimatedNumber
@@ -240,7 +250,7 @@ export function MetricTile({
         className={`figure mt-3 block text-[22px] sm:text-[30px] ${isIncome ? 'text-under' : 'text-ink'}`}
       />
       <span className="mt-1.5 sm:hidden">
-        <DeltaChip current={value} previous={previous} goodWhenUp={isIncome} />
+        <DeltaChip current={value} previous={previous} goodWhenUp={isIncome} fmt={fmt} />
       </span>
       <div className="mt-auto pt-3">
         <Sparkline values={history} height={40} color={color} label={`${isIncome ? 'Income' : 'Spending'} over the last ${history.length} months`} />

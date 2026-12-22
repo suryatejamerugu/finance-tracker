@@ -268,6 +268,34 @@ export function aliasMap(rows: Array<{ id: string; mergedInto?: string | null }>
   return out;
 }
 
+/**
+ * The aliases every READ uses: `mergedInto` chains (aliasMap), plus one
+ * read-time rule for history that predates merging — a category or source
+ * that was deleted without being merged resolves to the live row with the
+ * same normalized name, when exactly one such row exists. That is how
+ * "deleted Groceries, recreated Groceries" stops showing as two slices in
+ * the spending breakdown. Nothing is rewritten: Data health still offers to
+ * reconnect those references permanently, and integrity planning keeps
+ * using plain aliasMap so it can see them.
+ */
+export function canonicalAliases(
+  rows: Array<{ id: string; name: string; deleted: boolean; mergedInto?: string | null }>,
+): Map<string, string> {
+  const out = aliasMap(rows);
+  const liveByKey = new Map<string, string | null>();
+  for (const r of rows) {
+    if (r.deleted) continue;
+    const k = nameKey(r.name);
+    liveByKey.set(k, liveByKey.has(k) ? null : r.id);
+  }
+  for (const r of rows) {
+    if (!r.deleted || out.has(r.id) || (r.mergedInto && r.mergedInto !== r.id)) continue;
+    const target = liveByKey.get(nameKey(r.name));
+    if (target) out.set(r.id, target);
+  }
+  return out;
+}
+
 export const resolveId = (id: string | null | undefined, aliases: Map<string, string>): string | null =>
   id ? (aliases.get(id) ?? id) : null;
 
@@ -277,8 +305,8 @@ export const resolveId = (id: string | null | undefined, aliases: Map<string, st
  */
 export function buildMovements(input: LedgerInput, homeCurrency: string): Movement[] {
   const accountById = new Map(input.accounts.map((a) => [a.id, a]));
-  const catAlias = aliasMap(input.categories);
-  const srcAlias = aliasMap(input.incomeCategories);
+  const catAlias = canonicalAliases(input.categories);
+  const srcAlias = canonicalAliases(input.incomeCategories);
   const categoryById = new Map(input.categories.map((c) => [c.id, c]));
   const sourceById = new Map(input.incomeCategories.map((c) => [c.id, c]));
   const expenseById = new Map(input.expenses.map((e) => [e.id, e]));

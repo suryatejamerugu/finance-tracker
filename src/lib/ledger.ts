@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, Transfer } from '../types';
 import { live } from './selectors';
 import { accountTypeMeta, iconFor } from './icons';
-import { aliasMap, buildMovements, MOVEMENT_LABELS, type MovementKind } from './accounting';
+import { canonicalAliases, buildMovements, MOVEMENT_LABELS, type MovementKind } from './accounting';
 
 /**
  * The unified, chronological view across Expenses/Incomes/Transfers —
@@ -54,8 +54,8 @@ export function buildLedger(
   homeCurrency = 'USD',
 ): LedgerEntry[] {
   // Archived duplicates resolve to the category they were merged into.
-  const catAlias = aliasMap(categories);
-  const srcAlias = aliasMap(incomeCategories);
+  const catAlias = canonicalAliases(categories);
+  const srcAlias = canonicalAliases(incomeCategories);
   const canonCat = (id: string | null | undefined) => (id ? (catAlias.get(id) ?? id) : '');
   const canonSrc = (id: string | null | undefined) => (id ? (srcAlias.get(id) ?? id) : '');
   const moves = new Map(
