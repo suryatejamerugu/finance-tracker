@@ -1,3 +1,4 @@
+import { IS_DEMO } from '../lib/mode';
 /**
  * Google sign-in for a backend-less app.
  *
@@ -60,6 +61,8 @@ declare global {
 export const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
 
 export function isConfigured(): boolean {
+  // Demo mode never talks to Google: demo records must not reach a backup.
+  if (IS_DEMO) return false;
   return Boolean(CLIENT_ID && !CLIENT_ID.startsWith('1234567890-'));
 }
 
@@ -150,6 +153,7 @@ async function fetchEmail(accessToken: string): Promise<string | undefined> {
  * @param interactive false attempts a silent refresh; true shows the consent popup.
  */
 export async function requestToken(interactive: boolean): Promise<StoredToken> {
+  if (IS_DEMO) throw new Error('Drive backup is turned off in demo mode.');
   if (!CLIENT_ID) {
     throw new Error('No Google client ID set. Add VITE_GOOGLE_CLIENT_ID to your .env file.');
   }

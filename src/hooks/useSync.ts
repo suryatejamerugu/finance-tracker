@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildSnapshot, mergeSnapshot } from '../lib/db';
 import * as drive from '../sync/drive';
+import { IS_DEMO } from '../lib/mode';
 import {
   clearAccountHint,
   clearToken,
@@ -66,7 +67,8 @@ export function useSync() {
   }, [token]);
 
   const syncNow = useCallback(async () => {
-    if (!connectedRef.current || inFlight.current) return;
+    // Demo mode: never sync, whatever state the UI is in.
+    if (IS_DEMO || !connectedRef.current || inFlight.current) return;
     if (retryTimer.current) {
       window.clearTimeout(retryTimer.current);
       retryTimer.current = null;

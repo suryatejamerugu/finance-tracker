@@ -3,6 +3,8 @@ import { stableId } from './names';
 import { guessDefaultCurrency } from './currency';
 import { guessIncomeIcon } from './iconGuess';
 import { DEFAULT_INCOME_CATEGORIES } from '../types';
+import { IS_DEMO } from './mode';
+import { todayISO } from './money';
 import type { Account, AccountType, Category, IncomeCategory } from '../types';
 
 /** [name, monthly budget in dollars, swatch, icon] */
@@ -31,6 +33,7 @@ const ACCOUNTS: Array<[string, number, string, AccountType]> = [
 export const SEED_TIMESTAMP = 1;
 
 export async function seedIfEmpty(): Promise<void> {
+  if (IS_DEMO) return seedDemoIfEmpty();
   // A transaction, not a bare check-then-write: React StrictMode (and a fast
   // double-click of "reload") invokes this twice concurrently in dev, and
   // two un-serialized calls both see an empty table and both seed, doubling
@@ -89,5 +92,23 @@ export async function seedIfEmpty(): Promise<void> {
     await db.accounts.bulkPut(accounts);
     await db.incomeCategories.bulkPut(incomeCategories);
     await db.settings.put({ ...DEFAULT_SETTINGS, currency, updatedAt: SEED_TIMESTAMP });
+  });
+}
+
+/** Demo mode: fill the (separate, demo-only) database with the fictional dataset the first time it opens. */
+async function seedDemoIfEmpty(): Promise<void> {
+  const { buildDemoSnapshot } = await import('./demoSeed');
+  await db.transaction('rw', [db.accounts, db.categories, db.incomeCategories, db.expenses, db.incomes, db.transfers, db.savingsGoals, db.recurringEntries, db.settings], async () => {
+    if ((await db.accounts.count()) > 0) return;
+    const snap = buildDemoSnapshot(todayISO());
+    await db.accounts.bulkPut(snap.accounts);
+    await db.categories.bulkPut(snap.categories);
+    await db.incomeCategories.bulkPut(snap.incomeCategories);
+    await db.expenses.bulkPut(snap.expenses);
+    await db.incomes.bulkPut(snap.incomes);
+    await db.transfers.bulkPut(snap.transfers);
+    await db.savingsGoals.bulkPut(snap.savingsGoals);
+    await db.recurringEntries.bulkPut(snap.recurringEntries);
+    await db.settings.put(snap.settings);
   });
 }

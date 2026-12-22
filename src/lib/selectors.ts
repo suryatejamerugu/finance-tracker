@@ -15,6 +15,7 @@ import type {
 import type { IncomeCategory } from '../types';
 import { monthOf, shiftMonth, toISODate } from './money';
 import { resolveDistinctColors } from './colors';
+import { openOccurrences } from './recurrence';
 import {
   accountBalances,
   buildMovements,
@@ -668,36 +669,21 @@ export interface UpcomingBill {
 }
 
 /**
- * One pending occurrence per recurring entry — this calendar month's due
- * date, unless an expense/income already tagged with this entry's id exists
- * in that same month, in which case it's done for this period and nothing
- * is surfaced. Never a backlog of missed months: a period that was never
- * logged just quietly rolls forward into the next one, rather than piling
- * up "overdue" entries forever. Sorted soonest-due first.
+ * Open occurrences for this calendar month (lib/recurrence.ts): due dates
+ * not yet logged or skipped, including ones earlier this month that are now
+ * overdue. Never a backlog of missed months: a period that was never logged
+ * quietly rolls off. Soonest first.
  */
 export function upcomingBills(
   entries: RecurringEntry[],
   expenses: Expense[],
   incomes: Income[],
   today: ISODate,
+  transfers: Transfer[] = [],
 ): UpcomingBill[] {
   const [y, m] = today.split('-').map(Number);
-  const liveExpenses = live(expenses);
-  const liveIncomes = live(incomes);
-  const results: UpcomingBill[] = [];
-
-  for (const entry of live(entries)) {
-    const dueDate = `${y}-${pad2(m)}-${pad2(Math.min(entry.dayOfMonth, lastDayOf(y, m)))}`;
-    const loggedThisPeriod =
-      entry.type === 'expense'
-        ? liveExpenses.some((e) => e.recurringId === entry.id && monthOf(e.date) === monthOf(dueDate))
-        : liveIncomes.some((i) => i.recurringId === entry.id && monthOf(i.date) === monthOf(dueDate));
-    if (loggedThisPeriod) continue;
-    const status: UpcomingBill['status'] = dueDate < today ? 'overdue' : dueDate === today ? 'due today' : 'upcoming';
-    results.push({ entry, dueDate, status });
-  }
-
-  return results.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const monthEnd = `${today.slice(0, 7)}-${pad2(lastDayOf(y, m))}`;
+  return openOccurrences(entries, [...expenses, ...incomes, ...transfers], today, monthEnd);
 }
 
 /** A savings goal's progress, clamped to [0, 100] and safe against a target of 0 (shows as 0% rather than dividing by zero). */

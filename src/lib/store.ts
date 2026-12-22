@@ -1,6 +1,7 @@
 import { db } from './db';
 import { uid } from './money';
 import { recordUndo, type Soft } from './undo';
+import { occurrenceRowId } from './recurrence';
 import { cleanName, nameKey, stableId, type NamedTable } from './names';
 import type {
   Account,
@@ -70,10 +71,14 @@ export async function addExpense(input: {
   /** Set when logged from a recurring entry's "Log it" action. */
   recurringId?: string | null;
   kind?: ExpenseKind;
+  /** A fixed id (recurring occurrences use one, so the same occurrence is one row). Default: random. */
+  id?: string;
+  occurrence?: ISODate | null;
 }): Promise<void> {
   await db.expenses.put({
     ...(input.kind && input.kind !== 'purchase' ? { kind: input.kind } : {}),
-    id: uid(),
+    ...(input.occurrence ? { occurrence: input.occurrence } : {}),
+    id: input.id ?? uid(),
     name: input.name.trim() || 'Expense',
     amount: Math.abs(input.amount),
     date: input.date,
@@ -126,12 +131,15 @@ export async function addIncome(input: {
   kind?: IncomeTreatment | null;
   categoryId?: string | null;
   refundOf?: string | null;
+  id?: string;
+  occurrence?: ISODate | null;
 }): Promise<void> {
   await db.incomes.put({
     ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.occurrence ? { occurrence: input.occurrence } : {}),
     ...(input.categoryId ? { categoryId: input.categoryId } : {}),
     ...(input.refundOf ? { refundOf: input.refundOf } : {}),
-    id: uid(),
+    id: input.id ?? uid(),
     name: input.name.trim() || 'Income',
     amount: Math.abs(input.amount),
     date: input.date,
@@ -197,6 +205,10 @@ export interface TransferInput {
   fees?: Cents | null;
   reversed?: boolean;
   categoryId?: string | null;
+  /** Recurring occurrences only (see addExpense). */
+  id?: string;
+  recurringId?: string | null;
+  occurrence?: ISODate | null;
 }
 
 /** The optional classification fields, written only when they carry information. */
@@ -220,7 +232,8 @@ export async function addTransfer(input: TransferInput): Promise<void> {
     throw new Error('Transfers need both accounts in the same currency.');
   }
   await db.transfers.put({
-    id: uid(),
+    id: input.id ?? uid(),
+    ...(input.recurringId ? { recurringId: input.recurringId, occurrence: input.occurrence ?? null } : {}),
     name: input.name.trim() || 'Transfer',
     amount: Math.abs(input.amount),
     date: input.date,
@@ -537,86 +550,92 @@ export async function setSavingsGoalProgress(id: string, savedAmount: Cents): Pr
   await db.savingsGoals.put({ ...existing, savedAmount: Math.max(0, savedAmount), updatedAt: Date.now() });
 }
 
-export async function addRecurringEntry(input: {
+export interface RecurringInput {
   name: string;
-  type: 'expense' | 'income';
+  type: RecurringEntry['type'];
   amount: Cents;
   accountId: string | null;
   categoryId: string | null;
   dayOfMonth: number;
   color: string;
   icon: string;
-}): Promise<void> {
-  const order = await db.recurringEntries.count();
-  await db.recurringEntries.put({
-    id: uid(),
+  frequency?: RecurringEntry['frequency'];
+  monthOfYear?: number | null;
+  anchorDate?: ISODate | null;
+  toAccountId?: string | null;
+  transferKind?: TransferKind;
+}
+
+function recurringFields(input: RecurringInput) {
+  return {
     name: input.name.trim() || 'Recurring entry',
     type: input.type,
     amount: Math.abs(input.amount),
     accountId: input.accountId,
-    categoryId: input.categoryId,
+    categoryId: input.type === 'transfer' ? null : input.categoryId,
     dayOfMonth: Math.min(31, Math.max(1, Math.round(input.dayOfMonth) || 1)),
     icon: input.icon,
     color: input.color,
-    order,
-    ...stamp(),
-  });
+    frequency: input.frequency ?? 'monthly',
+    monthOfYear: input.frequency === 'yearly' ? Math.min(12, Math.max(1, input.monthOfYear ?? 1)) : null,
+    anchorDate: input.anchorDate ?? null,
+    toAccountId: input.type === 'transfer' ? (input.toAccountId ?? null) : null,
+    ...(input.type === 'transfer' && input.transferKind ? { transferKind: input.transferKind } : {}),
+  };
 }
 
-export async function updateRecurringEntry(
-  id: string,
-  input: {
-    name: string;
-    type: 'expense' | 'income';
-    amount: Cents;
-    accountId: string | null;
-    categoryId: string | null;
-    dayOfMonth: number;
-    color: string;
-    icon: string;
-  },
-): Promise<void> {
+export async function addRecurringEntry(input: RecurringInput): Promise<void> {
+  const order = await db.recurringEntries.count();
+  await db.recurringEntries.put({ id: uid(), ...recurringFields(input), order, skipped: [], ...stamp() });
+}
+
+export async function updateRecurringEntry(id: string, input: RecurringInput): Promise<void> {
   const existing = await db.recurringEntries.get(id);
   if (!existing) return;
   recordUndo('recurringEntries', id, existing, 'edit');
-  await db.recurringEntries.put({
-    ...existing,
-    name: input.name.trim() || existing.name,
-    type: input.type,
-    amount: Math.abs(input.amount),
-    accountId: input.accountId,
-    categoryId: input.categoryId,
-    dayOfMonth: Math.min(31, Math.max(1, Math.round(input.dayOfMonth) || 1)),
-    icon: input.icon,
-    color: input.color,
-    updatedAt: Date.now(),
-  });
+  const { transferKind: _old, ...rest } = existing;
+  await db.recurringEntries.put({ ...rest, ...recurringFields(input), updatedAt: Date.now() });
 }
 
+export type LogResult = 'logged' | 'already-logged';
+
 /**
- * Turns one period's pending recurring instance into a real transaction,
- * tagged so it won't be surfaced again until next period — the only way a
- * recurring entry ever produces a transaction (see RecurringEntry's doc
- * comment in types.ts).
+ * Turns one scheduled occurrence into a real transaction, exactly as if it
+ * were typed in. The row's id is derived from (entry, due date), so logging
+ * the same occurrence again, from a double click or a second device, writes
+ * the same row instead of a duplicate; if it is already there, nothing
+ * changes. `overrides` is the "log with changes" path (a different amount or
+ * date this time); the occurrence it belongs to stays the scheduled one.
  */
-export async function logRecurringEntry(entry: RecurringEntry, date: ISODate): Promise<void> {
+export async function logRecurringEntry(
+  entry: RecurringEntry,
+  dueDate: ISODate,
+  overrides: { amount?: Cents; date?: ISODate } = {},
+): Promise<LogResult> {
+  const id = occurrenceRowId(entry.id, dueDate);
+  const table = entry.type === 'expense' ? db.expenses : entry.type === 'income' ? db.incomes : db.transfers;
+  const existing = await (table as typeof db.expenses).get(id);
+  if (existing && !existing.deleted) return 'already-logged';
+  const amount = overrides.amount ?? entry.amount;
+  const date = overrides.date ?? dueDate;
+  const common = { id, recurringId: entry.id, occurrence: dueDate, name: entry.name, amount, date };
   if (entry.type === 'expense') {
-    await addExpense({
-      name: entry.name,
-      amount: entry.amount,
-      date,
-      categoryId: entry.categoryId,
-      accountId: entry.accountId,
-      recurringId: entry.id,
-    });
+    await addExpense({ ...common, categoryId: entry.categoryId, accountId: entry.accountId });
+  } else if (entry.type === 'income') {
+    await addIncome({ ...common, accountId: entry.accountId, sourceId: entry.categoryId });
   } else {
-    await addIncome({
-      name: entry.name,
-      amount: entry.amount,
-      date,
-      accountId: entry.accountId,
-      sourceId: entry.categoryId,
-      recurringId: entry.id,
-    });
+    await addTransfer({ ...common, fromAccountId: entry.accountId, toAccountId: entry.toAccountId ?? null, kind: entry.transferKind ?? null });
   }
+  return 'logged';
+}
+
+/** Marks one occurrence as skipped (or un-skips it). Nothing is logged for a skipped occurrence. */
+export async function setOccurrenceSkipped(entryId: string, dueDate: ISODate, skipped: boolean): Promise<void> {
+  const existing = await db.recurringEntries.get(entryId);
+  if (!existing) return;
+  recordUndo('recurringEntries', entryId, existing, 'edit');
+  const list = new Set(existing.skipped ?? []);
+  if (skipped) list.add(dueDate);
+  else list.delete(dueDate);
+  await db.recurringEntries.put({ ...existing, skipped: [...list].sort(), updatedAt: Date.now() });
 }

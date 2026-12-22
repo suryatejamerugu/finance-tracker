@@ -14,6 +14,8 @@ import { AppearanceSheet } from './components/shell/AppearanceSheet'
 import { DataMenuModal } from './components/DataMenuModal'
 import { UndoToast } from './components/UndoToast'
 import { Footer } from './components/Footer'
+import { DemoModeBar } from './components/DemoModeBar'
+import { IS_DEMO } from './lib/mode'
 
 setPageLoader(loadPage)
 
@@ -83,6 +85,7 @@ export default function App() {
       />
 
       <main id="main" className="relative min-h-dvh flex-1 pb-10">
+        {IS_DEMO && <DemoModeBar />}
         {sync.state === 'error' && sync.error && (
           <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
             <p role="alert" className="mb-3 rounded-xl border border-over/30 bg-over-soft px-4 py-2.5 text-[13px] text-over">

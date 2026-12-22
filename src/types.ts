@@ -113,6 +113,8 @@ export interface Expense extends Synced {
   kind?: ExpenseKind;
   /** Set when this row was logged from a recurring entry's "Log it" action — null for everything typed in by hand. Never written again after creation, so editing a recurring-derived row behaves exactly like editing any other. */
   recurringId?: string | null;
+  /** The scheduled due date this row was logged for. With recurringId it identifies the occurrence, so logging it twice can't create two rows. */
+  occurrence?: ISODate | null;
 }
 
 /** Seed list only — income categories are a real, user-editable table (below), same as Categories. */
@@ -173,6 +175,8 @@ export interface Income extends Synced {
   refundOf?: string | null;
   /** See Expense.recurringId. */
   recurringId?: string | null;
+  /** See Expense.occurrence. */
+  occurrence?: ISODate | null;
 }
 
 /**
@@ -184,13 +188,28 @@ export interface Income extends Synced {
  * transaction an explicit, visible action — never a silent write while the
  * app happens to be open, or a double-post if it's opened twice.
  */
+export const RECURRENCE_FREQUENCIES = ['monthly', 'yearly', 'weekly', 'biweekly'] as const;
+export type RecurrenceFrequency = (typeof RECURRENCE_FREQUENCIES)[number];
+
 export interface RecurringEntry extends Synced {
   name: string;
-  type: 'expense' | 'income';
+  type: 'expense' | 'income' | 'transfer';
   amount: Cents;
   accountId: string | null;
   /** The expense category id (type: 'expense') or income source id (type: 'income'). */
   categoryId: string | null;
+  /** Transfers only: the account the money goes to (a card payment, a loan payment, a savings transfer). */
+  toAccountId?: string | null;
+  /** Transfers only: what the transfer is. Unset means derived from the two account types, as for any transfer. */
+  transferKind?: TransferKind;
+  /** How often it repeats. Unset means monthly (every entry created before this field existed). */
+  frequency?: RecurrenceFrequency;
+  /** Yearly only: the month it falls in, 1-12. */
+  monthOfYear?: number | null;
+  /** Weekly and every-two-weeks: a date it falls on. Also, for any frequency, nothing is due before it. */
+  anchorDate?: ISODate | null;
+  /** Due dates you chose to skip. A skipped occurrence is never shown as due again. */
+  skipped?: ISODate[];
   /** Day of month, 1-31 — clamped to the real last day of whichever month it's checked against. */
   dayOfMonth: number;
   icon: string;
@@ -215,6 +234,9 @@ export interface Transfer extends Synced {
   reversed?: boolean;
   /** Optional budget category this counts toward (e.g. a "Loan Repayment" budget). */
   categoryId?: string | null;
+  /** See Expense.recurringId / Expense.occurrence. */
+  recurringId?: string | null;
+  occurrence?: ISODate | null;
 }
 
 export const TRANSFER_KINDS = [

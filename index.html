@@ -36,15 +36,19 @@
       (function () {
         var root = document.documentElement;
         try {
-          var t = localStorage.getItem('ft.visualTheme');
+          // Demo mode (src/lib/mode.ts) keeps its preferences under "demo:" keys.
+          var demo = /^\/demo\/?$/.test(location.pathname) || /[?&]demo=1/.test(location.search) ||
+            (sessionStorage.getItem('ft.demo') === '1' && !/[?&]demo=0/.test(location.search));
+          var ls = { getItem: function (k) { return localStorage.getItem((demo ? 'demo:' : '') + k); } };
+          var t = ls.getItem('ft.visualTheme');
           if (t !== 'midnight' && t !== 'pearl' && t !== 'emerald') {
-            var legacy = localStorage.getItem('ft.theme');
+            var legacy = ls.getItem('ft.theme');
             t = legacy === 'light' ? 'pearl' : 'midnight';
           }
-          var m = localStorage.getItem('ft.motion');
+          var m = ls.getItem('ft.motion');
           if (m !== 'immersive' && m !== 'balanced' && m !== 'minimal') m = 'immersive';
           if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) m = 'minimal';
-          var paused = localStorage.getItem('ft.ambientPaused') === '1';
+          var paused = ls.getItem('ft.ambientPaused') === '1';
           root.setAttribute('data-theme', t);
           root.setAttribute('data-motion', m);
           root.setAttribute('data-ambient', paused || m !== 'immersive' ? 'off' : 'on');

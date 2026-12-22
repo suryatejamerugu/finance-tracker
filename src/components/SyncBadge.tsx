@@ -1,5 +1,6 @@
+import { IS_DEMO } from '../lib/mode';
 import { useState } from 'react';
-import { Cloud, CloudUpload, HardDrive } from 'lucide-react';
+import { Cloud, CloudUpload, FlaskConical, HardDrive } from 'lucide-react';
 import type { useSync } from '../hooks/useSync';
 import { Sheet } from './Sheet';
 
@@ -29,6 +30,15 @@ export function SyncBadge({ sync, compact }: { sync: ReturnType<typeof useSync>;
     'flex h-9 items-center gap-2 rounded-full border border-rule bg-raised/40 px-3.5 text-[12px] text-muted transition-colors hover:border-rule-strong hover:text-ink';
   const iconBtn =
     'relative flex h-10 w-10 items-center justify-center rounded-full border border-rule bg-raised/40 text-muted transition-colors hover:text-ink';
+
+  if (IS_DEMO) {
+    return (
+      <span className={compact ? iconBtn : `${pill} pointer-events-none`} title="Demo data. Drive backup is off." aria-label="Demo data. Drive backup is off." role="img">
+        <FlaskConical size={compact ? 16 : 13} strokeWidth={1.8} className="text-amber" aria-hidden="true" />
+        {!compact && 'Demo data'}
+      </span>
+    );
+  }
 
   if (!sync.configured) {
     return compact ? (

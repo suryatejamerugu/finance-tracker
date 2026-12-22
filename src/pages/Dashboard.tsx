@@ -143,7 +143,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const liveAccounts = live(data.accounts).sort((a, b) => a.order - b.order);
   const liveIncomeCategories = live(data.incomeCategories).sort((a, b) => a.order - b.order);
   const liveSavingsGoals = live(data.savingsGoals).sort((a, b) => a.order - b.order);
-  const bills = upcomingBills(data.recurringEntries, data.expenses, data.incomes, todayISO());
+  const bills = upcomingBills(data.recurringEntries, data.expenses, data.incomes, todayISO(), data.transfers);
 
   const currencies = availableCurrencies(data.accounts, settings.currency);
   const currency = currencies.includes(currencyLens) ? currencyLens : settings.currency;
@@ -196,7 +196,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       />
 
       {isEmpty && (
-        <DemoDataBanner categories={liveCategories} accounts={liveAccounts} incomeCategories={liveIncomeCategories} onChanged={onChanged} />
+        <DemoDataBanner />
       )}
 
       {(summary.overspent > 0 && dismissedOverspent !== overspentKey) || (summary.unbudgeted > 0 && dismissedUnbudgeted !== unbudgetedKey) ? (

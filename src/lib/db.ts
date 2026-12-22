@@ -1,3 +1,4 @@
+import { DEMO_DB_NAME, IS_DEMO, REAL_DB_NAME } from './mode';
 import Dexie, { type EntityTable } from 'dexie';
 import {
   DEFAULT_INCOME_CATEGORIES,
@@ -66,7 +67,7 @@ class LedgerDB extends Dexie {
   settings!: EntityTable<Settings, 'id'>;
 
   constructor() {
-    super('ledgerlight');
+    super(IS_DEMO ? DEMO_DB_NAME : REAL_DB_NAME);
     // v1 used a single signed `transactions` table. v2 splits it to match
     // Notion. The old store is dropped rather than migrated: it never shipped.
     this.version(2)
@@ -232,6 +233,17 @@ class LedgerDB extends Dexie {
 }
 
 export const db = new LedgerDB();
+
+/**
+ * Demo mode only: deletes the DEMO database so the next load rebuilds the
+ * fictional data from scratch. Refuses to run outside demo mode or against
+ * any database but the demo one, so it can never touch real records.
+ */
+export async function resetDemoDatabase(): Promise<void> {
+  if (!IS_DEMO || db.name !== DEMO_DB_NAME) throw new Error('Reset is only available in demo mode.');
+  db.close();
+  await Dexie.delete(DEMO_DB_NAME);
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   id: 'settings',
