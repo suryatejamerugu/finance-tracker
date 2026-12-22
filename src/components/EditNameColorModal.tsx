@@ -52,8 +52,8 @@ export function EditNameColorModal({
   currencyField?: { value: string; locked: boolean } | null;
   /** Accounts only. */
   typeField?: { value: AccountType } | null;
-  /** Categories/income categories only. */
-  iconField?: { value: string } | null;
+  /** Categories, income sources and accounts. For accounts, `defaultFor` gives the type's icon, used while no custom icon is set. */
+  iconField?: { value: string; defaultFor?: (type: AccountType) => string } | null;
   /**
    * Accounts only. The starting-balance field (always shown, unlocked — safe
    * to change anytime since it doesn't misrepresent any individual
@@ -90,7 +90,8 @@ export function EditNameColorModal({
   const [color, setColor] = useState(initialColor);
   const [currency, setCurrency] = useState(currencyField?.value ?? '');
   const [type, setType] = useState<AccountType>(typeField?.value ?? 'other');
-  const [icon, setIcon] = useState(iconField?.value ?? '');
+  const [customIcon, setIcon] = useState(iconField?.value ?? '');
+  const icon = customIcon || iconField?.defaultFor?.(typeField?.value ?? 'other') || '';
   const [amountInput, setAmountInput] = useState(() =>
     accountAmounts ? (Math.abs(accountAmounts.initialAmount) / 100).toFixed(2) : '',
   );
@@ -298,7 +299,7 @@ export function EditNameColorModal({
           {iconField && (
             <div>
               <span className="mb-1.5 block text-[12px] text-faint">Icon</span>
-              <IconPicker value={icon} onChange={setIcon} />
+              <IconPicker value={customIcon || iconField.defaultFor?.(type) || icon} onChange={setIcon} color={color} />
             </div>
           )}
 

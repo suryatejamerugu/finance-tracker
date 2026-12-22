@@ -208,6 +208,7 @@ export function SavingsGoalModal({
             <span className="mb-1.5 block text-[12px] text-faint">Icon</span>
             <IconPicker
               value={icon}
+              color={color}
               onChange={(k) => {
                 setIcon(k);
                 setIconTouched(true);

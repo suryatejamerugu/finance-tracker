@@ -391,6 +391,8 @@ export async function updateAccount(
     creditLimit?: Cents | null;
     statementDay?: number | null;
     paymentDueDay?: number | null;
+    /** null clears a custom icon (back to the type's icon); undefined leaves it alone. */
+    icon?: string | null;
   },
 ): Promise<void> {
   const existing = await db.accounts.get(id);
@@ -406,6 +408,7 @@ export async function updateAccount(
     creditLimit: input.creditLimit !== undefined ? input.creditLimit : existing.creditLimit,
     statementDay: input.statementDay !== undefined ? input.statementDay : existing.statementDay,
     paymentDueDay: input.paymentDueDay !== undefined ? input.paymentDueDay : existing.paymentDueDay,
+    icon: input.icon === null ? undefined : (input.icon ?? existing.icon),
     updatedAt: Date.now(),
   });
 }

@@ -63,6 +63,10 @@ export interface Account extends Synced {
   paymentDueDay: number | null;
   color: string;
   order: number;
+  /** An icon key chosen by the user (lib/iconCatalog.ts). Unset: the account type's own icon. */
+  icon?: string;
+  /** The most recent reconciliation against a real statement (see lib/reconcile.ts). Informational only; never moves the balance. */
+  lastReconciled?: { date: string; actual: Cents; recorded: Cents; at: number } | null;
 }
 
 /**

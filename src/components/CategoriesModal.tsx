@@ -171,6 +171,7 @@ export function CategoriesModal({
             <div className="mt-2">
               <IconPicker
                 value={newIcon}
+                color={newColor}
                 onChange={(k) => {
                   setNewIcon(k);
                   setNewIconTouched(true);

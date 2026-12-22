@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, Transfer } from '../types';
 import { live } from './selectors';
-import { accountTypeMeta, iconFor } from './icons';
+import { accountIcon, iconFor } from './icons';
 import { canonicalAliases, buildMovements, MOVEMENT_LABELS, type MovementKind } from './accounting';
 
 /**
@@ -134,7 +134,7 @@ export function buildLedger(
       toAccountId: t.toAccountId ?? null,
       note: '',
       currency: currencyOf(t.fromAccountId),
-      icon: fromAccount ? accountTypeMeta(fromAccount.type).icon : iconFor('tag'),
+      icon: fromAccount ? accountIcon(fromAccount) : iconFor('tag'),
       color: fromAccount?.color ?? FALLBACK_COLOR,
     };
   });

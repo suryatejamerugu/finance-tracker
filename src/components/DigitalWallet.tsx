@@ -4,7 +4,7 @@ import type { Account, AccountStatus, Expense, Income, Settings, Transfer } from
 import { formatMoney, HIDDEN_AMOUNT, shortDate, todayISO } from '../lib/money';
 import { reorder, softDelete, updateAccount } from '../lib/store';
 import { creditCardStatus, type CreditCardStatus } from '../lib/selectors';
-import { accountTypeMeta, IconBadge } from '../lib/icons';
+import { ACCOUNT_TYPE_ICON_KEY, accountIcon, accountTypeMeta, IconBadge } from '../lib/icons';
 import { dispatchCommand } from '../lib/commands';
 import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
 import { SegmentedControl } from './ui/SegmentedControl';
@@ -288,7 +288,7 @@ export function DigitalWallet({
                       <div className="flex items-start justify-between gap-3" style={{ minHeight: PEEK - 22 }}>
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 backdrop-blur-md">
-                            <meta.icon size={16} strokeWidth={1.9} aria-hidden="true" />
+                            <AccountGlyph account={account} />
                           </span>
                           <span className="min-w-0">
                             <span className="block truncate font-display text-[15px] font-semibold leading-tight">{account.name}</span>
@@ -386,7 +386,7 @@ export function DigitalWallet({
                   {(handle) => (
                     <div className="stagger-in group flex items-center gap-3 rounded-2xl px-2 py-2.5 hover:bg-raised/40" style={{ ['--i' as string]: i }}>
                       <DragHandle {...handle} />
-                      <IconBadge icon={accountTypeMeta(r.status.account.type).icon} color={r.status.account.color} size={34} />
+                      <IconBadge icon={accountIcon(r.status.account)} color={r.status.account.color} size={34} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14px] font-medium text-ink">{r.status.account.name}</span>
                         <span className="block text-[11.5px] text-faint">
@@ -437,6 +437,7 @@ export function DigitalWallet({
               initialColor={editing.color}
               currencyField={{ value: editing.currency, locked: hasHistory }}
               typeField={{ value: editing.type }}
+              iconField={{ value: editing.icon ?? '', defaultFor: (t) => ACCOUNT_TYPE_ICON_KEY[t] }}
               accountAmounts={{
                 initialAmount: editing.initialAmount,
                 creditLimit: editing.creditLimit,
@@ -445,8 +446,10 @@ export function DigitalWallet({
                 currentBalance: status.balance,
               }}
               onClose={() => setEditing(null)}
-              onSave={async ({ name, color, currency, type, initialAmount, creditLimit, statementDay, paymentDueDay }) => {
-                await updateAccount(editing.id, { name, color, currency, type, initialAmount, creditLimit, statementDay, paymentDueDay });
+              onSave={async ({ name, color, currency, type, icon, initialAmount, creditLimit, statementDay, paymentDueDay }) => {
+                // An icon equal to the type's own is stored as "no custom icon", so changing the type later still updates it.
+                const customIcon = icon && icon !== ACCOUNT_TYPE_ICON_KEY[type] ? icon : null;
+                await updateAccount(editing.id, { name, color, currency, type, icon: customIcon, initialAmount, creditLimit, statementDay, paymentDueDay });
                 onChanged();
               }}
             />
@@ -463,4 +466,10 @@ function Fact({ label, value, tone }: { label: string; value: ReactNode; tone?: 
       <dd className={`num truncate font-medium ${tone === 'over' ? 'text-over' : tone === 'under' ? 'text-under' : 'text-ink'}`}>{value}</dd>
     </div>
   );
+}
+
+/** The account's own icon if one was picked, else its type's. */
+function AccountGlyph({ account }: { account: Account }) {
+  const Icon = accountIcon(account);
+  return <Icon size={16} strokeWidth={1.9} aria-hidden="true" />;
 }
