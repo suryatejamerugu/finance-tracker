@@ -1,4 +1,4 @@
-import { db } from './db';
+import { db, DEFAULT_SETTINGS } from './db';
 import { uid } from './money';
 import { recordUndo, type Soft } from './undo';
 import { occurrenceRowId } from './recurrence';
@@ -424,6 +424,27 @@ export async function updateAccount(
     icon: input.icon === null ? undefined : (input.icon ?? existing.icon),
     updatedAt: Date.now(),
   });
+}
+
+/**
+ * Adds a merchant rule (or retargets an existing rule with the same text).
+ * Rules only shape suggestions for new expenses; nothing already recorded
+ * is changed.
+ */
+export async function saveCategoryRule(match: string, categoryId: string): Promise<void> {
+  const text = match.trim().replace(/\s+/g, ' ');
+  if (text.length < 2) throw new Error('Use at least two letters for the rule.');
+  const settings = (await db.settings.get('settings')) ?? DEFAULT_SETTINGS;
+  const rules = [...(settings.categoryRules ?? [])];
+  const at = rules.findIndex((r) => r.match.toLowerCase() === text.toLowerCase());
+  if (at >= 0) rules[at] = { ...rules[at], categoryId };
+  else rules.push({ id: uid(), match: text, categoryId, createdAt: Date.now() });
+  await db.settings.put({ ...settings, categoryRules: rules, updatedAt: Date.now() });
+}
+
+export async function deleteCategoryRule(id: string): Promise<void> {
+  const settings = (await db.settings.get('settings')) ?? DEFAULT_SETTINGS;
+  await db.settings.put({ ...settings, categoryRules: (settings.categoryRules ?? []).filter((r) => r.id !== id), updatedAt: Date.now() });
 }
 
 /**

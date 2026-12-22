@@ -274,8 +274,12 @@ export interface Settings {
   id: 'settings';
   currency: string;
   locale: string;
+  /** Merchant rules for category suggestions (lib/categorize.ts). Synced with the settings row. */
+  categoryRules?: CategoryRule[];
   updatedAt: number;
 }
+
+import type { CategoryRule } from './lib/categorize';
 
 export const SCHEMA_VERSION = 9;
 

@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../lib/db';
+import { canonicalAliases } from '../lib/accounting';
+import { merchantKey, suggestCategory } from '../lib/categorize';
 import { Sheet } from './Sheet';
 import type {
   Account,
@@ -25,7 +29,7 @@ import {
   TRANSFER_KIND_EFFECT,
   TRANSFER_KIND_LABELS,
 } from '../lib/accounting';
-import { addAccount, addExpense, addIncome, addTransfer, updateExpense, updateIncome, updateTransfer } from '../lib/store';
+import { addAccount, addExpense, addIncome, addTransfer, saveCategoryRule, updateExpense, updateIncome, updateTransfer } from '../lib/store';
 import { PALETTE, suggestedColor } from '../lib/colors';
 import { CURRENCIES, currencySymbol } from '../lib/currency';
 import { guessAccountType } from '../lib/iconGuess';
@@ -95,6 +99,21 @@ export function AddModal({
   const [categoryId, setCategoryId] = useState(
     editing && kind === 'expense' ? ((editing as Expense).categoryId ?? '') : (categories[0]?.id ?? ''),
   );
+  // An edited expense's category is the user's choice already; a new one's is only a default until they pick.
+  const [categoryTouched, setCategoryTouched] = useState(!!editing);
+  const [makeRule, setMakeRule] = useState(false);
+  const suggestionData = useLiveQuery(
+    async () => (kind === 'expense' && !editing ? { all: await db.categories.toArray(), settings: await db.settings.get('settings') } : null),
+    [kind, editing],
+  );
+  const catSuggestion = useMemo(() => {
+    if (!suggestionData || kind !== 'expense' || editing) return null;
+    return suggestCategory(name, recentExpenses, categories, suggestionData.settings?.categoryRules ?? [], canonicalAliases(suggestionData.all));
+  }, [suggestionData, name, recentExpenses, categories, kind, editing]);
+  useEffect(() => {
+    if (catSuggestion && !categoryTouched) setCategoryId(catSuggestion.categoryId);
+  }, [catSuggestion, categoryTouched]);
+  const ruleText = merchantKey(name).split(' ').slice(0, 2).join(' ');
   const preset = !editing && kind === 'transfer' ? accounts.find((a) => a.id === presetToAccountId) : undefined;
   const [accountId, setAccountId] = useState(() => {
     if (editing) {
@@ -192,6 +211,7 @@ export function AddModal({
         const input = { name, amount: value, date, categoryId: categoryId || null, accountId: accountId || null, text, kind: expenseKind };
         if (editing) await updateExpense(editing.id, input);
         else await addExpense(input);
+        if (!editing && makeRule && ruleText && categoryId) await saveCategoryRule(ruleText, categoryId);
       } else if (kind === 'income') {
         const input = {
           name,
@@ -314,12 +334,36 @@ export function AddModal({
           )}
 
           {kind === 'expense' && (
-            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label="Category" className={field}>
-              <option value="">No category</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            <div>
+              <select
+                value={categoryId}
+                onChange={(e) => {
+                  setCategoryId(e.target.value);
+                  setCategoryTouched(true);
+                }}
+                aria-label="Category"
+                aria-describedby={catSuggestion && !categoryTouched && categoryId === catSuggestion.categoryId ? 'category-suggestion' : undefined}
+                className={field}
+              >
+                <option value="">No category</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+              {catSuggestion && !categoryTouched && categoryId === catSuggestion.categoryId && (
+                <p id="category-suggestion" className="mt-1 text-[11.5px] text-faint">
+                  Suggested. {catSuggestion.reason}
+                </p>
+              )}
+              {!editing && ruleText && categoryId && catSuggestion?.source !== 'rule' && (
+                <label className="mt-1.5 flex items-start gap-2 text-[11.5px] text-muted">
+                  <input type="checkbox" className="mt-0.5" checked={makeRule} onChange={(e) => setMakeRule(e.target.checked)} />
+                  <span>
+                    Suggest {categories.find((c) => c.id === categoryId)?.name ?? 'this category'} for new expenses starting with "{ruleText}"
+                  </span>
+                </label>
+              )}
+            </div>
           )}
 
           {kind === 'expense' && (

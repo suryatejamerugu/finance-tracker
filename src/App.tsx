@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { seedIfEmpty } from './lib/seed'
 import { attachPressSpring } from './lib/pressSpring'
 import { attachSpatialSurfaces } from './lib/spatial'
@@ -16,10 +16,11 @@ import { UndoToast } from './components/UndoToast'
 import { Footer } from './components/Footer'
 import { DemoModeBar } from './components/DemoModeBar'
 import { IS_DEMO } from './lib/mode'
+// Not lazy: typing right after Ctrl+K must land in the search box, not get lost while a chunk loads.
+import { CommandPalette } from './components/CommandPalette'
 
 setPageLoader(loadPage)
 
-const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })))
 
 /**
  * The app shell: aurora light behind everything, a quiet top bar, the page,
@@ -124,11 +125,7 @@ export default function App() {
 
       {dataOpen && <DataMenuModal onChanged={sync.scheduleSync} onClose={() => setDataOpen(false)} />}
       {appearanceOpen && <AppearanceSheet onClose={() => setAppearanceOpen(false)} />}
-      {paletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette hideBalances={hideBalances} onClose={() => setPaletteOpen(false)} />
-        </Suspense>
-      )}
+      {paletteOpen && <CommandPalette hideBalances={hideBalances} onClose={() => setPaletteOpen(false)} />}
 
       <UndoToast onChanged={sync.scheduleSync} />
     </div>

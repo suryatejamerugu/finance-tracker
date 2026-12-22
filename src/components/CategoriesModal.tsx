@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../lib/db';
+import { deleteCategoryRule } from '../lib/store';
 import type { Category, CategoryKind, IncomeCategory, IncomeTreatment } from '../types';
 import { CATEGORY_KINDS, INCOME_TREATMENTS } from '../types';
 import { CATEGORY_KIND_LABELS, INCOME_TREATMENT_HINTS, INCOME_TREATMENT_LABELS, sourceTreatment, sourceTreatmentIsDerived } from '../lib/accounting';
@@ -263,6 +266,7 @@ export function CategoriesModal({
                 </div>
               </SortableList>
             )}
+            {kind === 'expense' && <SuggestionRules categories={categories} onChanged={onChanged} />}
           </div>
         </>
         )}
@@ -283,5 +287,40 @@ export function CategoriesModal({
         />
       )}
     </>
+  );
+}
+
+/** The merchant rules behind category suggestions. Created from the expense form; removed here. */
+function SuggestionRules({ categories, onChanged }: { categories: Category[]; onChanged: () => void }) {
+  const rules = useLiveQuery(async () => (await db.settings.get('settings'))?.categoryRules ?? [], []);
+  if (!rules || rules.length === 0) return null;
+  const name = (id: string) => categories.find((c) => c.id === id)?.name ?? 'a deleted category';
+  return (
+    <section aria-labelledby="rules-title" className="mt-5 border-t border-rule pt-4">
+      <h3 id="rules-title" className="text-[13px] font-medium text-ink">
+        Suggestion rules
+      </h3>
+      <p className="mt-0.5 text-[11.5px] text-faint">New expenses whose names start with these words get the category suggested. Past expenses are not changed.</p>
+      <ul className="mt-2 space-y-1">
+        {rules.map((r) => (
+          <li key={r.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] hover:bg-raised/50">
+            <span className="min-w-0 flex-1 truncate text-muted" title={`"${r.match}" → ${name(r.categoryId)}`}>
+              <span className="text-ink">"{r.match}"</span> suggests {name(r.categoryId)}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                await deleteCategoryRule(r.id);
+                onChanged();
+              }}
+              aria-label={`Delete the rule for "${r.match}"`}
+              className="p-1.5 text-[14px] text-faint hover:text-over"
+            >
+              ×
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
