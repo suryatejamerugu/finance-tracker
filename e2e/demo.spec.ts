@@ -14,6 +14,11 @@ test('demo mode never touches the real database or settings', async ({ page }) =
     db.close();
     localStorage.setItem('ft.visualTheme', 'emerald');
   });
+  // Let the real app finish its own first-load writes (it records which goals
+  // are already reached) before taking the snapshot the demo must not change.
+  await page.reload();
+  await expect(page.getByText('Income − spending').first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ft.celebratedGoals'))).not.toBeNull();
   const realStorage = await page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort()));
 
   await page.goto('/demo');
