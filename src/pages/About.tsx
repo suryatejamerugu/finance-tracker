@@ -168,8 +168,9 @@ export function About() {
           category or amount.
         </p>
         <p>
-          <B>CSV</B> downloads the rows you are looking at. <B>PDF</B> creates a report on your device for the period and currency you choose, with a summary,
-          charts, budgets and a transaction statement. Your name and email are not included unless you turn that on.
+          <B>CSV</B> downloads the rows you are looking at. <B>Export PDF</B>, here or on the monthly review, creates a report on your device for the period
+          and currency you choose, with a summary, charts, budgets, a transaction statement and entries worth checking. Your name and email are not
+          included unless you turn that on.
         </p>
       </Section>
 

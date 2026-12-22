@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertCircle, ArrowDownRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, History, Minus, SkipForward } from 'lucide-react';
+import { AlertCircle, ArrowDownRight, ArrowUpRight, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, FileDown, History, Minus, SkipForward } from 'lucide-react';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
 import { availableCurrencies } from '../lib/selectors';
 import { buildMovements } from '../lib/accounting';
@@ -13,6 +13,8 @@ import { CardHeader, EmptyState, SpatialCard } from '../components/ui/SpatialCar
 import type { PageProps } from './registry';
 import type { Cents } from '../types';
 
+const ExportPdfDialog = lazy(() => import('../components/ExportPdfDialog').then((m) => ({ default: m.ExportPdfDialog })));
+
 function initialMonth(): string {
   const q = new URLSearchParams(window.location.search).get('month');
   return q && /^\d{4}-\d{2}$/.test(q) && q <= currentMonth() ? q : currentMonth();
@@ -23,8 +25,9 @@ function initialMonth(): string {
  * the month before, plus plain observations (lib/review.ts). Works for any
  * past month and each currency; an unfinished month says so.
  */
-export function Review({ hideBalances }: PageProps) {
+export function Review({ hideBalances, userLabel }: PageProps) {
   const [month, setMonth] = useState(initialMonth);
+  const [pdfOpen, setPdfOpen] = useState(false);
   const [currencyLens, setCurrencyLens] = useState(() => localStorage.getItem('ft.currencyLens') ?? '');
 
   const data = useLiveQuery(async () => {
@@ -93,19 +96,29 @@ export function Review({ hideBalances }: PageProps) {
               : `In progress: day ${review.daysElapsed} of ${review.daysInMonth}. Figures will change until the month ends.`}
           </p>
         </div>
-        {currencies.length > 1 && (
-          <SegmentedControl
-            ariaLabel="Currency"
-            size="xs"
-            options={currencies.map((c) => ({ value: c, label: c }))}
-            value={currency}
-            onChange={(c) => {
-              setCurrencyLens(c);
-              localStorage.setItem('ft.currencyLens', c);
-            }}
-          />
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {currencies.length > 1 && (
+            <SegmentedControl
+              ariaLabel="Currency"
+              size="xs"
+              options={currencies.map((c) => ({ value: c, label: c }))}
+              value={currency}
+              onChange={(c) => {
+                setCurrencyLens(c);
+                localStorage.setItem('ft.currencyLens', c);
+              }}
+            />
+          )}
+          <button type="button" onClick={() => setPdfOpen(true)} className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px]">
+            <FileDown size={14} aria-hidden="true" /> Export PDF
+          </button>
+        </div>
       </div>
+      {pdfOpen && (
+        <Suspense fallback={null}>
+          <ExportPdfDialog initialMonth={month} initialCurrency={currency} hideBalances={!!hideBalances} userLabel={userLabel} onClose={() => setPdfOpen(false)} />
+        </Suspense>
+      )}
 
       {!hasAnything ? (
         <SpatialCard className="p-6">

@@ -1,9 +1,8 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Sheet } from './Sheet';
 import type {
   Account,
   Category,
-  CategoryStatus,
   Expense,
   Income,
   IncomeCategory,
@@ -13,19 +12,16 @@ import type {
 } from '../types';
 import { buildLedger, type LedgerEntry, type LedgerEntryType } from '../lib/ledger';
 import { downloadFile, ledgerToCsv } from '../lib/exportCsv';
-import {
-  availableCurrencies,
-  buildCategoryStatuses,
-  monthSummary as computeMonthSummary,
-  type MonthSummary,
-} from '../lib/selectors';
+import { availableCurrencies } from '../lib/selectors';
 import { KindBadge } from './ui/KindBadge';
-import { formatMoney, HIDDEN_AMOUNT, monthLabel, parseAmount, todayISO } from '../lib/money';
+import { formatMoney, HIDDEN_AMOUNT, parseAmount, todayISO } from '../lib/money';
 import { softDelete } from '../lib/store';
 import { EmptyRow } from './Panel';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { EditIcon } from './icons';
 import type { AddKind, EditingRow } from './AddModal';
+
+const ExportPdfDialog = lazy(() => import('./ExportPdfDialog').then((m) => ({ default: m.ExportPdfDialog })));
 
 const TYPE_LABEL: Record<LedgerEntryType, string> = { expense: 'Expense', income: 'Income', transfer: 'Transfer' };
 const TYPE_TABLE: Record<LedgerEntryType, 'expenses' | 'incomes' | 'transfers'> = {
@@ -58,8 +54,6 @@ export function LedgerView({
   homeCurrency,
   settings,
   month,
-  categoryStatuses,
-  monthSummary,
   userLabel,
   initialQuery,
   onChanged,
@@ -78,8 +72,6 @@ export function LedgerView({
   homeCurrency: string;
   settings: Settings;
   month: ISOMonth;
-  categoryStatuses: CategoryStatus[];
-  monthSummary: MonthSummary;
   userLabel: string | null;
   /** Opens already searching for this (from the command menu). */
   initialQuery?: string;
@@ -100,8 +92,7 @@ export function LedgerView({
   const [maxAmount, setMaxAmount] = useState('');
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [visible, setVisible] = useState(PAGE);
-  const [pdfMonth, setPdfMonth] = useState(month);
-  const [pdfCurrency, setPdfCurrency] = useState(currency);
+  const [pdfOpen, setPdfOpen] = useState(false);
 
   const all = useMemo(
     () => buildLedger(expenses, incomes, transfers, categories, accounts, incomeCategories, homeCurrency),
@@ -117,12 +108,6 @@ export function LedgerView({
     ],
     [categories, incomeCategories],
   );
-
-  const availableMonths = useMemo(() => {
-    const set = new Set(all.map((e) => e.date.slice(0, 7)));
-    if (set.size === 0) set.add(month);
-    return [...set].sort().reverse();
-  }, [all, month]);
 
   const minCents = useMemo(() => (minAmount.trim() ? parseAmount(minAmount) : null), [minAmount]);
   const maxCents = useMemo(() => (maxAmount.trim() ? parseAmount(maxAmount) : null), [maxAmount]);
@@ -166,31 +151,8 @@ export function LedgerView({
   }
 
   function exportCsv() {
+    if (hideBalances && !window.confirm('Amounts are hidden on screen. The CSV file will include every amount. Export it anyway?')) return;
     downloadFile(`finance-tracker-history-${todayISO()}.csv`, ledgerToCsv(filtered), 'text/csv;charset=utf-8');
-  }
-
-  async function exportPickedMonthReport() {
-    const sameAsDashboard = pdfMonth === month && pdfCurrency === currency;
-    const statuses = sameAsDashboard
-      ? categoryStatuses
-      : buildCategoryStatuses(categories, expenses, accounts, pdfMonth, pdfCurrency, homeCurrency, { incomes, transfers, incomeCategories });
-    const summary = sameAsDashboard
-      ? monthSummary
-      : computeMonthSummary(statuses, expenses, incomes, accounts, pdfMonth, pdfCurrency, homeCurrency, { transfers, categories, incomeCategories });
-    // jsPDF/jspdf-autotable are a meaningful chunk of weight (plus the
-    // html2canvas they pull in transitively) that nobody needs just to open
-    // the app — deferred here so only someone who actually exports a PDF
-    // pays for loading it.
-    const { exportMonthPdf } = await import('../lib/exportPdf');
-    exportMonthPdf({
-      month: pdfMonth,
-      currency: pdfCurrency,
-      locale,
-      summary,
-      categoryStatuses: statuses,
-      entries: all.filter((e) => e.date.slice(0, 7) === pdfMonth && e.currency === pdfCurrency),
-      userLabel,
-    });
   }
 
   function describeCriteria(): string | null {
@@ -225,13 +187,6 @@ export function LedgerView({
     setMinAmount('');
     setMaxAmount('');
     setVisible(PAGE);
-  }
-
-  async function exportAllPdf() {
-    const criteria = describeCriteria();
-    const title = criteria ? 'Finance Tracker: Full history (filtered)' : 'Finance Tracker: Full history';
-    const { exportLedgerPdf } = await import('../lib/exportPdf');
-    exportLedgerPdf({ title, locale, entries: filtered, userLabel, criteria });
   }
 
   return (
@@ -350,43 +305,12 @@ export function LedgerView({
             >
               Export CSV
             </button>
-            <select
-              value={pdfMonth}
-              onChange={(e) => setPdfMonth(e.target.value)}
-              aria-label="Month for PDF report"
-              className="rounded-full border border-rule bg-paper/60 px-3 py-1.5 text-[12px] text-muted outline-none focus:border-brand"
-            >
-              {availableMonths.map((m) => (
-                <option key={m} value={m}>{monthLabel(m, locale)}</option>
-              ))}
-            </select>
-            {currencies.length > 1 && (
-              <select
-                value={pdfCurrency}
-                onChange={(e) => setPdfCurrency(e.target.value)}
-                aria-label="Currency for PDF report"
-                className="rounded-full border border-rule bg-paper/60 px-3 py-1.5 text-[12px] text-muted outline-none focus:border-brand"
-              >
-                {currencies.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            )}
             <button
               type="button"
-              onClick={() => void exportPickedMonthReport()}
-              title="A one-page report for the selected month: budget breakdown plus that month's transactions."
+              onClick={() => setPdfOpen(true)}
               className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
             >
-              PDF: month
-            </button>
-            <button
-              type="button"
-              onClick={() => void exportAllPdf()}
-              title="Every row shown below, with your filters applied."
-              className="btn-glass rounded-full px-3 py-1.5 text-[12px]"
-            >
-              PDF: filtered ({filtered.length})
+              Export PDF…
             </button>
           </div>
         </div>
@@ -523,6 +447,22 @@ export function LedgerView({
             </button>
           )}
         </div>
+        {pdfOpen && (
+          <Suspense fallback={null}>
+            <ExportPdfDialog
+              initialMonth={month}
+              initialCurrency={ledgerCurrency !== 'all' ? ledgerCurrency : currency}
+              hideBalances={!!hideBalances}
+              userLabel={userLabel}
+              filter={
+                describeCriteria()
+                  ? { keys: new Set(filtered.map((e) => `${TYPE_TABLE[e.type]}:${e.id}`)), label: describeCriteria(), count: filtered.length }
+                  : null
+              }
+              onClose={() => setPdfOpen(false)}
+            />
+          </Suspense>
+        )}
       </>
       )}
     </Sheet>

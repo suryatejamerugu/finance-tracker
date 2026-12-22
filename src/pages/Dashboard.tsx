@@ -362,8 +362,6 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           settings={settings}
           month={month}
           initialQuery={historyQuery}
-          categoryStatuses={categoryStatuses}
-          monthSummary={summary}
           userLabel={userLabel}
           onChanged={onChanged}
           onClose={() => setHistoryOpen(false)}

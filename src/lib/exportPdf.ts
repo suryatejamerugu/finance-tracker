@@ -1,167 +1,593 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import type { CategoryStatus } from '../types';
-import type { LedgerEntry } from './ledger';
-import type { MonthSummary } from './selectors';
-import { formatMoney, monthLabel } from './money';
+import type { Cents, ISODate } from '../types';
+import { MARK } from '../brand/mark';
+import { CATEGORY_KIND_LABELS } from './accounting';
+import { formatMoney } from './money';
+import type { ReportModel, StatementRow } from './pdfReport';
+import type { PdfPaper, PdfSection, PdfTheme } from './pdfOptions';
 
-const BRAND: [number, number, number] = [91, 79, 232];
-const BRAND_2: [number, number, number] = [11, 122, 112];
+/**
+ * Draws a ReportModel (lib/pdfReport.ts) as a PDF, entirely in the browser.
+ * Text is real text (selectable and searchable), charts are vector shapes,
+ * and an embedded subset of Inter covers $, ₹, → and −. Nothing is uploaded.
+ */
 
-/** The header's "FT" badge mark, redrawn in jsPDF's vector primitives rather than embedded as an image — crisp at any zoom, no asset to keep in sync with the in-app wordmark's own colors. */
-function drawLogo(doc: jsPDF, x: number, y: number): void {
-  doc.setFillColor(...BRAND);
-  doc.roundedRect(x, y, 14, 14, 2.5, 2.5, 'F');
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
-  doc.text('FT', x + 7, y + 9.2, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
+export type { PdfTheme, PdfPaper, PdfSection } from './pdfOptions';
+export { PDF_THEMES, PDF_SECTIONS } from './pdfOptions';
+
+export interface PdfFonts {
+  /** Base64 TrueType data. */
+  regular: string;
+  semibold: string;
 }
 
-type DocWithTable = jsPDF & { lastAutoTable?: { finalY: number } };
-
-/** Draws the shared masthead (logo + title + generated/prepared-for line) and returns the Y to start the next block at. */
-function drawHeader(doc: DocWithTable, title: string, userLabel?: string | null, subtitle?: string | null): number {
-  drawLogo(doc, 14, 10);
-  const textX = 32;
-
-  doc.setFontSize(16);
-  doc.setTextColor(20);
-  doc.text(title, textX, 18);
-  doc.setDrawColor(...BRAND_2);
-  doc.setLineWidth(0.6);
-  doc.line(textX, 20, textX + doc.getTextWidth(title), 20);
-
-  doc.setFontSize(9);
-  doc.setTextColor(140);
-  const generated = `Generated ${new Date().toLocaleDateString()}`;
-  doc.text(userLabel ? `${generated}  ·  Prepared for ${userLabel}` : generated, textX, 26);
-
-  let y = 26;
-  if (subtitle) {
-    y = 31;
-    doc.setFontSize(9);
-    doc.setTextColor(110);
-    doc.text(subtitle, textX, y);
-  }
-  return y + 7;
-}
-
-export function exportMonthPdf(opts: {
-  month: string;
-  currency: string;
+export interface PdfRenderOptions {
+  theme: PdfTheme;
+  paper: PdfPaper;
+  sections: PdfSection[];
   locale: string;
-  summary: MonthSummary;
-  categoryStatuses: CategoryStatus[];
-  entries: LedgerEntry[];
-  userLabel?: string | null;
-}): void {
-  const { month, currency, locale, summary, categoryStatuses, entries, userLabel } = opts;
-  const money = (c: number) => formatMoney(c, { currency, locale });
-  const doc = new jsPDF() as DocWithTable;
+  /** e.g. "January 2027". */
+  periodLabel: string;
+  /** Shown only when the person chose to include it. */
+  identity?: string | null;
+  /** Replace every amount with dots (privacy mode). */
+  redact: boolean;
+  /** Describes the Full history filters when the statement was limited to them. */
+  filterLabel?: string | null;
+  /** Fixed "generated" time, for repeatable output in tests. */
+  generatedAt?: Date;
+}
 
-  const headerY = drawHeader(doc, `Finance Tracker — ${monthLabel(month, locale)}`, userLabel);
-  doc.setFontSize(10);
-  doc.setTextColor(110);
-  doc.text(
-    `Income ${money(summary.income)}   Spending ${money(summary.spent)}   Income - spending ${formatMoney(summary.net, { currency, locale, signed: true })}`,
-    14,
-    headerY,
-  );
+type RGB = [number, number, number];
+const hex = (h: string): RGB => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 
-  autoTable(doc, {
-    startY: headerY + 7,
-    head: [['Category', 'Spent', 'Budget', 'Usage']],
-    body: categoryStatuses.map((s) => {
-      const budget = s.category.budgets[currency] ?? 0;
-      return [
-        s.category.name,
-        money(s.expenseThisMonth),
-        budget > 0 ? money(budget) : '—',
-        budget > 0 ? `${Math.round(s.usage * 100)}%` : '—',
+interface Palette {
+  band: RGB | null;
+  bandInk: RGB;
+  bandMuted: RGB;
+  ring1: RGB;
+  ring2: RGB;
+  accent: RGB;
+  income: RGB;
+  spending: RGB;
+  headFill: RGB;
+  headInk: RGB;
+  zebra: RGB | null;
+  tile: RGB;
+  over: RGB;
+  near: RGB;
+  under: RGB;
+  /** Category colors are used for bars unless the theme is grayscale. */
+  categoryColors: boolean;
+}
+
+const PALETTES: Record<PdfTheme, Palette> = {
+  midnight: {
+    band: hex('#0d1020'),
+    bandInk: hex('#f8fafc'),
+    bandMuted: hex('#c4b5fd'),
+    ring1: hex('#8b5cf6'),
+    ring2: hex('#22d3ee'),
+    accent: hex('#7c3aed'),
+    income: hex('#0891b2'),
+    spending: hex('#7c3aed'),
+    headFill: hex('#1e1b4b'),
+    headInk: hex('#ffffff'),
+    zebra: hex('#f6f5ff'),
+    tile: hex('#f6f5ff'),
+    over: hex('#be123c'),
+    near: hex('#b45309'),
+    under: hex('#047857'),
+    categoryColors: true,
+  },
+  pearl: {
+    band: hex('#eef2ff'),
+    bandInk: hex('#0f172a'),
+    bandMuted: hex('#4f46e5'),
+    ring1: hex('#6366f1'),
+    ring2: hex('#0f9488'),
+    accent: hex('#4f46e5'),
+    income: hex('#0f9488'),
+    spending: hex('#4f46e5'),
+    headFill: hex('#e0e7ff'),
+    headInk: hex('#1e1b4b'),
+    zebra: hex('#f8fafc'),
+    tile: hex('#f8fafc'),
+    over: hex('#be123c'),
+    near: hex('#92400e'),
+    under: hex('#047857'),
+    categoryColors: true,
+  },
+  emerald: {
+    band: hex('#071510'),
+    bandInk: hex('#f4f1e6'),
+    bandMuted: hex('#d5bd7a'),
+    ring1: hex('#10b981'),
+    ring2: hex('#d5bd7a'),
+    accent: hex('#047857'),
+    income: hex('#059669'),
+    spending: hex('#a16207'),
+    headFill: hex('#064e3b'),
+    headInk: hex('#ffffff'),
+    zebra: hex('#f3faf6'),
+    tile: hex('#f3faf6'),
+    over: hex('#be123c'),
+    near: hex('#92400e'),
+    under: hex('#047857'),
+    categoryColors: true,
+  },
+  print: {
+    band: null,
+    bandInk: hex('#000000'),
+    bandMuted: hex('#404040'),
+    ring1: hex('#000000'),
+    ring2: hex('#666666'),
+    accent: hex('#000000'),
+    income: hex('#9a9a9a'),
+    spending: hex('#262626'),
+    headFill: hex('#ffffff'),
+    headInk: hex('#000000'),
+    zebra: null,
+    tile: hex('#ffffff'),
+    over: hex('#000000'),
+    near: hex('#000000'),
+    under: hex('#000000'),
+    categoryColors: false,
+  },
+};
+
+const INK: RGB = [17, 24, 39];
+const MUTED: RGB = [75, 85, 99];
+const FAINT: RGB = [107, 114, 128];
+const RULE: RGB = [209, 213, 219];
+const HIDDEN = '•••';
+
+type Doc = jsPDF & { lastAutoTable?: { finalY: number } };
+
+/** Glyphs Helvetica can't draw, for when the embedded font couldn't be loaded. */
+const ASCII_FALLBACK: Array<[RegExp, string]> = [
+  [/₹/g, 'Rs '],
+  [/→/g, 'to'],
+  [/−/g, '-'],
+  [/[^\x20-\x7e\u00a0-\u00ff•…–—‘’“”€£¥]/g, '?'],
+];
+
+export function renderReportPdf(model: ReportModel, opts: PdfRenderOptions, fonts: PdfFonts | null): jsPDF {
+  const P = PALETTES[opts.theme];
+  const doc = new jsPDF({ unit: 'mm', format: opts.paper, compress: true }) as Doc;
+  const FONT = fonts ? 'Inter' : 'helvetica';
+  if (fonts) {
+    doc.addFileToVFS('Inter-Regular.ttf', fonts.regular);
+    doc.addFont('Inter-Regular.ttf', 'Inter', 'normal');
+    doc.addFileToVFS('Inter-SemiBold.ttf', fonts.semibold);
+    doc.addFont('Inter-SemiBold.ttf', 'Inter', 'bold');
+  }
+  const t = (s: string) => (fonts ? s : ASCII_FALLBACK.reduce((acc, [re, r]) => acc.replace(re, r), s));
+  const MINUS = fonts ? '−' : '-';
+
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const M = 16;
+  const TOP = 24;
+  const BOTTOM = H - 18;
+  const CW = W - 2 * M;
+  const { currency, locale } = { currency: model.currency, locale: opts.locale };
+  const sections = new Set(opts.sections);
+
+  const moneyAbs = (c: Cents) => (opts.redact ? HIDDEN : t(formatMoney(Math.abs(c), { currency, locale })));
+  const moneySigned = (c: Cents) => (opts.redact ? HIDDEN : c < 0 ? `${MINUS}${moneyAbs(c)}` : c > 0 ? `+${moneyAbs(c)}` : moneyAbs(0));
+  const moneyPlain = (c: Cents) => (opts.redact ? HIDDEN : c < 0 ? `${MINUS}${moneyAbs(c)}` : moneyAbs(c));
+  const compact = (c: Cents) =>
+    t(new Intl.NumberFormat(locale, { style: 'currency', currency, notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1 }).format(c / 100));
+  const dateFmt = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const day = (iso: ISODate) => dateFmt.format(new Date(`${iso}T00:00:00Z`));
+  const monthShort = (m: string) =>
+    new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(`${m}-01T00:00:00Z`)) +
+    (model.months.length > 12 || model.months[0]?.month.slice(0, 4) !== model.months[model.months.length - 1]?.month.slice(0, 4) ? ` ${m.slice(2, 4)}` : '');
+
+  const font = (style: 'normal' | 'bold', size: number, color: RGB = INK) => {
+    doc.setFont(FONT, style);
+    doc.setFontSize(size);
+    doc.setTextColor(...color);
+  };
+  const text = (s: string, x: number, y: number, o?: Parameters<jsPDF['text']>[3]) => doc.text(t(s), x, y, o);
+  const opacity = (o: number) => doc.setGState(new (doc as unknown as { GState: new (p: { opacity: number }) => unknown }).GState({ opacity: o }) as never);
+
+  let y = 0;
+  const ensure = (need: number) => {
+    if (y + need > BOTTOM) {
+      doc.addPage();
+      y = TOP;
+    }
+  };
+  const para = (s: string, size = 8.5, color: RGB = MUTED, gap = 1.6) => {
+    font('normal', size, color);
+    const lines = doc.splitTextToSize(t(s), CW) as string[];
+    const lh = size * 0.42;
+    ensure(lines.length * lh + gap);
+    doc.text(lines, M, y);
+    y += lines.length * lh + gap;
+  };
+  const heading = (title: string, need = 30) => {
+    ensure(need);
+    font('bold', 13, INK);
+    text(title, M, y);
+    doc.setFillColor(...P.accent);
+    doc.rect(M, y + 2, 10, 0.8, 'F');
+    y += 9;
+  };
+
+  /* ------------------------------- Masthead ------------------------------ */
+  const generated = (opts.generatedAt ?? new Date()).toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric' });
+  const BAND = 40;
+  if (P.band) {
+    doc.setFillColor(...P.band);
+    doc.rect(0, 0, W, BAND, 'F');
+  } else {
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.4);
+    doc.line(M, BAND, W - M, BAND);
+  }
+  drawMark(doc, M, 10, 17, P, opacity);
+  font('bold', 9.5, P.bandMuted);
+  text('Finance Tracker', M + 22, 15);
+  font('bold', 19, P.bandInk);
+  text('Financial report', M + 22, 24.5);
+  font('normal', 10, P.bandInk);
+  text(`${opts.periodLabel} · ${currency}`, M + 22, 31);
+  font('normal', 8, P.bandMuted);
+  text(`Generated ${generated}`, W - M, 15, { align: 'right' });
+  if (opts.identity) text(`Prepared for ${opts.identity}`, W - M, 20, { align: 'right' });
+  y = BAND + 9;
+
+  if (model.notStarted || model.incomplete) {
+    const msg = model.notStarted
+      ? 'This period has not started yet, so there is nothing to report.'
+      : `In progress. This period runs to ${day(model.period.to)}. Figures include entries through ${day(model.today)} and will change.`;
+    const print = opts.theme === 'print';
+    font('normal', 8.5, print ? INK : [120, 53, 15]);
+    const lines = doc.splitTextToSize(t(msg), CW - 8) as string[];
+    const h = lines.length * 3.6 + 4.4;
+    doc.setFillColor(...((print ? [255, 255, 255] : [254, 243, 199]) as RGB));
+    doc.setDrawColor(...((print ? [0, 0, 0] : [245, 158, 11]) as RGB));
+    doc.setLineWidth(0.3);
+    doc.roundedRect(M, y - 4.5, CW, h, 1.5, 1.5, 'FD');
+    doc.text(lines, M + 4, y);
+    y += h + 3;
+  }
+
+  /* -------------------------------- Summary ------------------------------ */
+  const T = model.totals;
+  if (sections.has('summary')) {
+    heading('Summary', 90);
+    const tiles: Array<[string, string, string]> = [
+      ['Earned income', moneyAbs(T.income), 'Salary and other earned income'],
+      ['Spending', moneyPlain(T.spending), 'Purchases, interest and fees, after refunds'],
+      ['Income − spending', moneySigned(T.net), 'Not the same as money saved'],
+      ['Cash in', moneyAbs(T.cashIn), 'Into bank and cash accounts'],
+      ['Cash out', moneyAbs(T.cashOut), 'Out of bank and cash accounts'],
+      ['Net cash movement', moneySigned(T.netCash), 'Cash in minus cash out'],
+      ['Moved to savings', moneyAbs(T.savings), 'Transfers to savings and investments'],
+      ['Debt payments', moneyAbs(T.debtPayments), 'Card and loan payments'],
+      ['Refunds and credits', moneyAbs(T.credits), 'Already subtracted from spending'],
+    ];
+    const gap = 4;
+    const tw = (CW - 2 * gap) / 3;
+    const th = 21;
+    tiles.forEach(([label, value, sub], i) => {
+      const x = M + (i % 3) * (tw + gap);
+      const ty = y + Math.floor(i / 3) * (th + gap);
+      doc.setFillColor(...P.tile);
+      doc.setDrawColor(...RULE);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(x, ty, tw, th, 2, 2, 'FD');
+      font('normal', 7.5, MUTED);
+      text(label, x + 4, ty + 6);
+      font('bold', 13.5, INK);
+      text(value, x + 4, ty + 13);
+      font('normal', 6.8, FAINT);
+      text(sub, x + 4, ty + 18);
+    });
+    y += 3 * (th + gap) + 3;
+
+    para(
+      'Income − spending is earned income minus spending. It is not the amount you saved. Moved to savings shows money you actually transferred to savings and investment accounts.',
+    );
+    para('Transfers between your own accounts and credit card payments are not income or spending. Card purchases count as spending on the day you buy.');
+    if (model.otherCurrencies.length)
+      para(`This report covers ${currency} only. There is also activity in ${model.otherCurrencies.join(', ')} in this period. Export it separately.`);
+    if (model.filtered)
+      para(`The statement includes only entries that matched your Full history filters${opts.filterLabel ? ` (${opts.filterLabel})` : ''}. Totals cover the whole period.`);
+    if (opts.redact) para('Amounts are hidden in this report.');
+    y += 3;
+  }
+
+  /* -------------------------------- Charts ------------------------------- */
+  // A by-month chart needs at least two months to say anything.
+  if (sections.has('charts') && model.months.length > 1) {
+    heading('Income and spending by month', 80);
+    const ch = 58;
+    const hasData = model.months.some((m) => m.income > 0 || m.spending > 0);
+    if (!hasData) {
+      para('No income or spending in this period.', 9);
+    } else {
+      // Legend
+      const legend: Array<[string, RGB]> = [
+        ['Income', P.income],
+        ['Spending', P.spending],
       ];
-    }),
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: BRAND },
-  });
+      let lx = W - M;
+      font('normal', 7.5, MUTED);
+      for (const [label, color] of legend.reverse()) {
+        const w = doc.getTextWidth(label);
+        text(label, lx - w, y - 6.2);
+        doc.setFillColor(...color);
+        doc.rect(lx - w - 4.5, y - 8.6, 3, 3, 'F');
+        lx -= w + 10;
+      }
+      const max = Math.max(1, ...model.months.map((m) => Math.max(m.income, m.spending)));
+      const step = niceStep(max / 4);
+      const top = Math.ceil(max / step) * step;
+      const axisW = opts.redact ? 2 : 16;
+      const x0 = M + axisW;
+      const pw = CW - axisW;
+      const yBase = y + ch;
+      font('normal', 6.8, FAINT);
+      doc.setLineWidth(0.15);
+      for (let v = 0; v <= top + 1; v += step) {
+        const gy = yBase - (v / top) * ch;
+        doc.setDrawColor(...(v === 0 ? ([156, 163, 175] as RGB) : RULE));
+        doc.line(x0, gy, W - M, gy);
+        if (!opts.redact) doc.text(compact(v), x0 - 2, gy + 1, { align: 'right' });
+      }
+      const n = model.months.length;
+      const slot = pw / n;
+      const bw = Math.min(9, (slot * 0.7) / 2);
+      const every = Math.ceil(n / 14);
+      model.months.forEach((m, i) => {
+        const cx = x0 + slot * i + slot / 2;
+        const hi = (Math.max(0, m.income) / top) * ch;
+        const hs = (Math.max(0, m.spending) / top) * ch;
+        doc.setFillColor(...P.income);
+        if (hi > 0) doc.rect(cx - bw, yBase - hi, bw, hi, 'F');
+        doc.setFillColor(...P.spending);
+        if (hs > 0) doc.rect(cx, yBase - hs, bw, hs, 'F');
+        if (i % every === 0) {
+          font('normal', 6.8, MUTED);
+          text(monthShort(m.month), cx, yBase + 4, { align: 'center' });
+        }
+      });
+      y = yBase + 12;
+    }
+  }
 
-  autoTable(doc, {
-    startY: (doc.lastAutoTable?.finalY ?? 40) + 8,
-    head: [['Date', 'Type', 'Name', 'Category / Account', 'Amount']],
-    body: entries.map((e) => [
-      e.date,
-      e.type,
-      e.name,
-      e.detail ?? e.account ?? '',
-      formatMoney(e.amount, { currency: e.currency, locale, signed: true }),
-    ]),
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: BRAND },
-  });
+  if (sections.has('charts')) {
+    const cats = model.categories;
+    heading('Spending by category', 40);
+    if (!cats.length) {
+      para('No spending in this period.', 9);
+    } else {
+      const shown = cats.slice(0, 9);
+      const rest = cats.slice(9).reduce((s, c) => s + c.spending, 0);
+      const rows = rest > 0 ? [...shown, { id: 'other', name: `${cats.length - 9} more categories`, color: '#9A9DA3', spending: rest }] : shown;
+      const total = cats.reduce((s, c) => s + c.spending, 0);
+      const max = Math.max(...rows.map((r) => r.spending));
+      const labelW = 46;
+      const valueW = opts.redact ? 0 : 38;
+      const barW = CW - labelW - valueW - 4;
+      for (const r of rows) {
+        ensure(7);
+        font('normal', 8, INK);
+        text(clip(doc, t(r.name), labelW - 2), M, y + 2.6);
+        const w = Math.max(0.6, (r.spending / max) * barW);
+        doc.setFillColor(...(P.categoryColors ? hex(r.color) : P.spending));
+        doc.roundedRect(M + labelW, y, w, 3.6, 0.8, 0.8, 'F');
+        if (!opts.redact) {
+          font('normal', 8, MUTED);
+          text(`${moneyAbs(r.spending)}  ·  ${Math.round((r.spending / total) * 100)}%`, W - M, y + 2.6, { align: 'right' });
+        }
+        y += 6.4;
+      }
+      y += 4;
+    }
+  }
 
-  doc.save(`finance-tracker-${month}-${currency}.pdf`);
+  /* -------------------------------- Budgets ------------------------------ */
+  const tableBase = {
+    margin: { top: TOP, bottom: H - BOTTOM, left: M, right: M },
+    styles: { font: FONT, fontSize: 8, textColor: INK, lineColor: RULE, lineWidth: 0.1, cellPadding: 1.7, overflow: 'linebreak' as const },
+    headStyles: { font: FONT, fontStyle: 'bold' as const, fillColor: P.headFill, textColor: P.headInk, lineWidth: opts.theme === 'print' ? 0.3 : 0.1 },
+    alternateRowStyles: P.zebra ? { fillColor: P.zebra } : {},
+    showHead: 'everyPage' as const,
+    rowPageBreak: 'avoid' as const,
+  };
+
+  if (sections.has('budgets')) {
+    heading('Budgets', 34);
+    const rows = model.budgets;
+    if (model.budgetMonths > 1 || model.partialMonths) {
+      const parts: string[] = [];
+      if (model.budgetMonths > 1) parts.push(`Budgets are monthly amounts times ${model.budgetMonths} months.`);
+      if (model.partialMonths) parts.push('The period includes part of a month, but budgets count each month in full.');
+      para(parts.join(' '));
+    }
+    if (!rows.length) {
+      para('No budgets or category spending in this period.', 9);
+    } else {
+      const stateLabel = (r: (typeof rows)[number]) => {
+        if (r.budget <= 0) return 'No budget';
+        const pct = Math.round((r.spent / r.budget) * 100);
+        return r.state === 'over' ? `${pct}% · Over` : `${pct}%`;
+      };
+      const left = (r: (typeof rows)[number]) =>
+        r.budget <= 0 ? '' : r.spent > r.budget ? `Over by ${moneyAbs(r.spent - r.budget)}` : moneyAbs(r.budget - r.spent);
+      const totSpent = rows.reduce((s, r) => s + r.spent, 0);
+      const totBudget = rows.reduce((s, r) => s + r.budget, 0);
+      autoTable(doc, {
+        ...tableBase,
+        startY: y,
+        head: [['Category', 'Type', 'Spent', 'Budget', 'Left', 'Used']],
+        body: rows.map((r) => [t(r.name), CATEGORY_KIND_LABELS[r.kind], moneyPlain(r.spent), r.budget > 0 ? moneyAbs(r.budget) : '', left(r), stateLabel(r)]),
+        foot: [['All categories', '', moneyPlain(totSpent), totBudget > 0 ? moneyAbs(totBudget) : '', '', '']],
+        footStyles: { font: FONT, fontStyle: 'bold', fillColor: [255, 255, 255], textColor: INK, lineWidth: { top: 0.3 } as never, lineColor: [156, 163, 175] },
+        columnStyles: { 1: { cellWidth: 30 }, 2: { halign: 'right', cellWidth: 26 }, 3: { halign: 'right', cellWidth: 26 }, 4: { halign: 'right', cellWidth: 32 }, 5: { halign: 'right', cellWidth: 22 } },
+        didParseCell: (d) => {
+          if (d.section === 'head' && d.column.index >= 2) d.cell.styles.halign = 'right';
+          if (d.section === 'foot' && d.column.index >= 2) d.cell.styles.halign = 'right';
+          if (d.section !== 'body') return;
+          const r = rows[d.row.index];
+          if ((d.column.index === 5 || d.column.index === 4) && r.state === 'over') {
+            d.cell.styles.textColor = P.over;
+            d.cell.styles.fontStyle = 'bold';
+          } else if (d.column.index === 5 && r.state === 'near') d.cell.styles.textColor = P.near;
+        },
+      });
+      y = (doc.lastAutoTable?.finalY ?? y) + 10;
+    }
+  }
+
+  /* ------------------------------- Statement ----------------------------- */
+  if (sections.has('statement')) {
+    heading('Transaction statement', 40);
+    para(`+ money in or a credit.   ${MINUS} money out or a charge.   No sign: a move between your own accounts.`, 8, MUTED);
+    para(`${model.statement.length} ${model.statement.length === 1 ? 'entry' : 'entries'}${model.filtered ? ' matching your filters' : ''}.`, 8, FAINT, 3);
+    if (!model.statement.length) {
+      para('No transactions in this period.', 9);
+    } else {
+      const amount = (r: StatementRow) => (opts.redact ? HIDDEN : `${r.sign === '-' ? MINUS : r.sign}${moneyAbs(r.amount)}`);
+      autoTable(doc, {
+        ...tableBase,
+        startY: y,
+        head: [['Date', 'Description', 'Type', 'Account', 'Category or source', 'Amount']],
+        body: model.statement.map((r) => [
+          day(r.date),
+          t(r.name),
+          r.reversed ? `${r.type} (reversed)` : r.type,
+          t(r.account),
+          t(r.category),
+          amount(r),
+        ]),
+        styles: { ...tableBase.styles, fontSize: 7.6 },
+        columnStyles: { 0: { cellWidth: 20 }, 2: { cellWidth: 23 }, 3: { cellWidth: 33 }, 4: { cellWidth: 33 }, 5: { halign: 'right', cellWidth: 24 } },
+        didParseCell: (d) => {
+          if (d.section === 'head' && d.column.index === 5) d.cell.styles.halign = 'right';
+          if (d.section !== 'body') return;
+          const r = model.statement[d.row.index];
+          if (r.reversed) d.cell.styles.textColor = FAINT;
+          else if (d.column.index === 5 && r.sign === '+' && opts.theme !== 'print') d.cell.styles.textColor = P.under;
+        },
+      });
+      y = (doc.lastAutoTable?.finalY ?? y) + 10;
+    }
+  }
+
+  /* -------------------------------- Review ------------------------------- */
+  if (sections.has('review')) {
+    heading('Items to review', 30);
+    if (!model.review.length) {
+      para('Nothing to review in this period.', 9);
+    } else {
+      para('These entries may be recorded in a way that changes your totals. This report does not change them. Open each one in the app to check it.');
+      autoTable(doc, {
+        ...tableBase,
+        startY: y,
+        head: [['Date', 'Description', 'Amount', 'Why it is listed']],
+        body: model.review.map((r) => [day(r.date), t(r.name), moneyAbs(r.amount), t(r.reason)]),
+        columnStyles: { 0: { cellWidth: 21 }, 1: { cellWidth: 46 }, 2: { halign: 'right', cellWidth: 25 } },
+        didParseCell: (d) => {
+          if (d.section === 'head' && d.column.index === 2) d.cell.styles.halign = 'right';
+        },
+      });
+      y = (doc.lastAutoTable?.finalY ?? y) + 10;
+    }
+  }
+
+  /* ----------------------------- Page chrome ----------------------------- */
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i);
+    if (i > 1) {
+      drawMark(doc, M, 8.2, 7, P, opacity);
+      font('bold', 8.5, INK);
+      text('Financial report', M + 9.5, 13);
+      font('normal', 8.5, MUTED);
+      text(`${opts.periodLabel} · ${currency}`, W - M, 13, { align: 'right' });
+      doc.setDrawColor(...RULE);
+      doc.setLineWidth(0.2);
+      doc.line(M, 16.5, W - M, 16.5);
+    }
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.2);
+    doc.line(M, H - 12, W - M, H - 12);
+    font('normal', 7.5, FAINT);
+    text(`Finance Tracker · ${opts.periodLabel} · ${currency}`, M, H - 7.5);
+    text(`Page ${i} of ${pages}`, W - M, H - 7.5, { align: 'right' });
+  }
+
+  doc.setProperties({
+    title: t(`Finance Tracker report, ${opts.periodLabel}, ${currency}`),
+    subject: `Financial report in ${currency}`,
+    creator: 'Finance Tracker',
+    author: opts.identity ? t(opts.identity) : '',
+  });
+  doc.setLanguage(locale.startsWith('en') ? (locale as 'en-US') : 'en-US');
+  return doc;
 }
 
-/**
- * The month report above answers "how did this month go against budget?".
- * This answers "give me everything" — the same rows Full history is
- * currently showing (respecting its search/type filter), with no budget
- * breakdown since a mixed date range has no single month to budget against.
- */
-/**
- * Entries can span more than one currency (when Full history's own currency
- * filter is "All"), so summing raw cents across them would be meaningless —
- * instead each currency present gets its own In/Out/Net figure, and each
- * row in the table is formatted in its own currency.
- */
-export function exportLedgerPdf(opts: {
-  title: string;
-  locale: string;
-  entries: LedgerEntry[];
-  userLabel?: string | null;
-  /** Human-readable summary of the search/type/date filters applied, if any. */
-  criteria?: string | null;
-}): void {
-  const { title, locale, entries, userLabel, criteria } = opts;
-  const doc = new jsPDF() as DocWithTable;
+/** The orbital mark (src/brand/mark.ts) in vector shapes, size×size mm with its top-left at (x, y). */
+function drawMark(doc: jsPDF, x: number, y: number, size: number, P: Palette, opacity: (o: number) => void): void {
+  const s = size / 32;
+  const cx = x + MARK.center.x * s;
+  const cy = y + MARK.center.y * s;
+  const ring = (rx: number, ry: number, deg: number) => {
+    const th = (deg * Math.PI) / 180;
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const ex = rx * s * Math.cos(a);
+      const ey = ry * s * Math.sin(a);
+      pts.push([cx + ex * Math.cos(th) - ey * Math.sin(th), cy + ex * Math.sin(th) + ey * Math.cos(th)]);
+    }
+    const deltas = pts.slice(1).map((p, i) => [p[0] - pts[i][0], p[1] - pts[i][1]]);
+    doc.lines(deltas, pts[0][0], pts[0][1], [1, 1], 'S', true);
+  };
+  opacity(0.28);
+  doc.setFillColor(...P.ring1);
+  doc.circle(cx, cy, MARK.bloom.r * s * 1.1, 'F');
+  opacity(MARK.backRing.opacity);
+  doc.setDrawColor(...P.ring2);
+  doc.setLineWidth(MARK.backRing.stroke * s);
+  ring(MARK.backRing.rx, MARK.backRing.ry, MARK.backRing.rotate);
+  opacity(1);
+  doc.setDrawColor(...P.ring1);
+  doc.setLineWidth(MARK.frontRing.stroke * s);
+  ring(MARK.frontRing.rx, MARK.frontRing.ry, MARK.frontRing.rotate);
+  doc.setFillColor(...P.ring2);
+  doc.circle(cx, cy, MARK.core.r * s, 'F');
+  opacity(0.75);
+  doc.setFillColor(255, 255, 255);
+  doc.circle(cx - MARK.core.r * s * 0.3, cy - MARK.core.r * s * 0.35, MARK.core.r * s * 0.38, 'F');
+  opacity(1);
+  doc.setFillColor(...P.ring2);
+  doc.circle(x + MARK.satellite.x * s, y + MARK.satellite.y * s, MARK.satellite.r * s, 'F');
+}
 
-  // Income and spending follow lib/accounting.ts, so transfers, card payments
-  // and borrowed money are not counted as "in", and refunds reduce spending.
-  const byCurrency = new Map<string, { income: number; spending: number }>();
-  for (const e of entries) {
-    const bucket = byCurrency.get(e.currency) ?? { income: 0, spending: 0 };
-    bucket.income += e.income;
-    bucket.spending += e.spending;
-    byCurrency.set(e.currency, bucket);
-  }
-  const summaryLine = [...byCurrency.entries()]
-    .map(([cur, b]) => {
-      const m = (c: number) => formatMoney(c, { currency: cur, locale });
-      return `${cur} — Income ${m(b.income)}  Spending ${m(b.spending)}  Income - spending ${formatMoney(b.income - b.spending, { currency: cur, locale, signed: true })}`;
-    })
-    .join('   |   ');
+function niceStep(raw: number): number {
+  const pow = 10 ** Math.floor(Math.log10(Math.max(raw, 1)));
+  const n = raw / pow;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * pow;
+}
 
-  const headerY = drawHeader(doc, title, userLabel, criteria ? `Filters: ${criteria}` : null);
-  doc.setFontSize(10);
-  doc.setTextColor(110);
-  doc.text(`${entries.length} transactions`, 14, headerY);
-  doc.setFontSize(8.5);
-  doc.text(summaryLine || 'No transactions', 14, headerY + 5);
+function clip(doc: jsPDF, s: string, width: number): string {
+  if (doc.getTextWidth(s) <= width) return s;
+  let out = s;
+  while (out.length > 1 && doc.getTextWidth(`${out}…`) > width) out = out.slice(0, -1);
+  return `${out.trimEnd()}…`;
+}
 
-  autoTable(doc, {
-    startY: headerY + 11,
-    head: [['Date', 'Type', 'Name', 'Category / Account', 'Amount']],
-    body: entries.map((e) => [
-      e.date,
-      e.type,
-      e.name,
-      e.detail ?? e.account ?? '',
-      formatMoney(e.amount, { currency: e.currency, locale, signed: true }),
-    ]),
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: BRAND },
-  });
-
-  doc.save(`finance-tracker-full-history.pdf`);
+export function reportFileName(model: ReportModel): string {
+  const { from, to } = model.period;
+  const wholeMonth = from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && !model.partialMonths;
+  return wholeMonth ? `finance-tracker-${from.slice(0, 7)}-${model.currency}.pdf` : `finance-tracker-${from}-to-${to}-${model.currency}.pdf`;
 }

@@ -1,4 +1,4 @@
-import type { Category, Cents, ISODate, ISOMonth, RecurringEntry } from '../types';
+import type { Account, Category, Cents, ISODate, ISOMonth, RecurringEntry } from '../types';
 import type { Expense, Income, IncomeCategory, Transfer } from '../types';
 import { scope, sourceTreatment, totalsOf, type Movement, type Totals } from './accounting';
 import { shiftMonth } from './money';
@@ -67,11 +67,73 @@ export interface ReviewInput {
   incomes: Income[];
   transfers: Transfer[];
   recurringEntries: RecurringEntry[];
+  /** Optional: lets the card-payment checks see account types and names. */
+  accounts?: Account[];
 }
 
 const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 export const countWord = (n: number) => COUNT_WORDS[n] ?? String(n);
-const REFUND_WORDS = /\b(refund|return(ed)?|reimburs\w*|cash ?back|reversal|chargeback)\b/i;
+const REFUND_WORDS = /\b(refund(s|ed)?|returns?|returned|reimburs\w*|cash ?back|reversals?|chargebacks?)\b/i;
+
+const CARD_WORDS = /\b(amex|american express|visa|master ?card|discover|credit ?card)\b/i;
+const PAYMENT_WORDS = /\b(payment|pmt|autopay|auto pay|bill ?pay)\b/i;
+
+/**
+ * Entries worth a second look, over any set of movements (one month for the
+ * review, any period for the PDF). These are only flags: nothing here
+ * changes a transaction.
+ * - An "income" whose name or source reads like a refund.
+ * - A card-to-bank move whose meaning had to be guessed.
+ * - A payment to a card recorded as a plain transfer, or as spending.
+ */
+export function reviewFlags(
+  input: Pick<ReviewInput, 'incomeCategories' | 'expenses' | 'incomes' | 'transfers' | 'accounts'>,
+  scoped: Movement[],
+): ReviewItem[] {
+  const live = (r: { deleted: boolean }) => !r.deleted;
+  const byKey = new Map(scoped.map((mv) => [`${mv.table}:${mv.id}`, mv]));
+  const accounts = new Map((input.accounts ?? []).map((a) => [a.id, a]));
+  const out: ReviewItem[] = [];
+  const sources = new Map(input.incomeCategories.map((s) => [s.id, s]));
+  for (const i of input.incomes) {
+    const mv = live(i) ? byKey.get(`incomes:${i.id}`) : undefined;
+    if (mv?.kind !== 'income') continue;
+    const src = i.sourceId ? sources.get(i.sourceId) : undefined;
+    if (REFUND_WORDS.test(i.name) || (src && REFUND_WORDS.test(src.name) && sourceTreatment(src) === 'income')) {
+      out.push({ table: 'incomes', id: i.id, date: i.date, name: i.name, amount: i.amount, reason: 'Counted as income, but the name suggests a refund' });
+    }
+  }
+  for (const t of input.transfers) {
+    const mv = live(t) ? byKey.get(`transfers:${t.id}`) : undefined;
+    if (!mv) continue;
+    if (mv.derived && mv.kind === 'cash_advance') {
+      out.push({ table: 'transfers', id: t.id, date: t.date, name: t.name, amount: t.amount, reason: 'Money from a card to a bank account: a cash advance or a card refund?' });
+      continue;
+    }
+    if (mv.kind !== 'transfer' || mv.reversed) continue;
+    const to = t.toAccountId ? accounts.get(t.toAccountId) : undefined;
+    if (to?.type === 'credit_card') {
+      out.push({ table: 'transfers', id: t.id, date: t.date, name: t.name, amount: t.amount, reason: 'A transfer to a credit card that is not marked as a card payment' });
+    } else if (CARD_WORDS.test(t.name) || (to && CARD_WORDS.test(to.name))) {
+      out.push({
+        table: 'transfers',
+        id: t.id,
+        date: t.date,
+        name: t.name,
+        amount: t.amount,
+        reason: to ? `Looks like a card payment, but ${to.name} is not set up as a credit card` : 'Looks like a card payment, but it is recorded as a plain transfer',
+      });
+    }
+  }
+  for (const e of input.expenses) {
+    const mv = live(e) ? byKey.get(`expenses:${e.id}`) : undefined;
+    if (!mv || mv.kind === 'adjustment') continue;
+    if (CARD_WORDS.test(e.name) && PAYMENT_WORDS.test(e.name)) {
+      out.push({ table: 'expenses', id: e.id, date: e.date, name: e.name, amount: e.amount, reason: 'Counted as spending, but the name suggests a card payment. If so, the purchases are counted twice' });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
 
 export function buildMonthlyReview(
   input: ReviewInput,
@@ -134,27 +196,7 @@ export function buildMonthlyReview(
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((e) => ({ table: 'expenses', id: e.id, date: e.date, name: e.name, amount: e.amount, reason: 'No category' }));
 
-  // Entries worth a second look: an "income" whose name or source reads like
-  // a refund, and card-to-bank moves whose meaning had to be guessed.
-  const needsReview: ReviewItem[] = [];
-  const sources = new Map(input.incomeCategories.map((s) => [s.id, s]));
-  for (const i of input.incomes) {
-    if (!live(i) || !inMonthCur.has(`incomes:${i.id}`)) continue;
-    const mv = kindById.get(`incomes:${i.id}`);
-    if (mv?.kind !== 'income') continue;
-    const src = i.sourceId ? sources.get(i.sourceId) : undefined;
-    if (REFUND_WORDS.test(i.name) || (src && REFUND_WORDS.test(src.name) && sourceTreatment(src) === 'income')) {
-      needsReview.push({ table: 'incomes', id: i.id, date: i.date, name: i.name, amount: i.amount, reason: 'Counted as income, but the name suggests a refund' });
-    }
-  }
-  for (const t of input.transfers) {
-    if (!live(t) || !inMonthCur.has(`transfers:${t.id}`)) continue;
-    const mv = kindById.get(`transfers:${t.id}`);
-    if (mv?.derived && mv.kind === 'cash_advance') {
-      needsReview.push({ table: 'transfers', id: t.id, date: t.date, name: t.name, amount: t.amount, reason: 'Money from a card to a bank account: a cash advance or a card refund?' });
-    }
-  }
-  needsReview.sort((a, b) => a.date.localeCompare(b.date));
+  const needsReview = reviewFlags(input, scoped);
 
   // Recurring entries that fall in this month, and what happened to each.
   const logged = indexLogged([...input.expenses, ...input.incomes, ...input.transfers]);
