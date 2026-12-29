@@ -8,6 +8,8 @@ import type {
   Income,
   IncomeCategory,
   IncomeTreatment,
+  InvestmentActivity,
+  InvestmentPlatform,
   ISODate,
   Loan,
   LoanEvent,
@@ -18,6 +20,8 @@ import type {
   TransferKind,
 } from '../types';
 import { SCHEMA_VERSION } from '../types';
+import { occurrenceActivityId, planLedger } from './investments';
+import { investmentLinkId } from './accounting';
 
 /**
  * The demo mode dataset: entirely fictional people, accounts, merchants and
@@ -52,6 +56,7 @@ const ACCOUNTS: Array<[key: string, name: string, type: AccountType, initial: nu
   ['travelcard', 'Atlas Travel Card', 'credit_card', 0, '#9B5FA8', { creditLimit: 500000, statementDay: 5, paymentDueDay: 1 }],
   ['loan', 'Car Loan', 'loan', -14500, '#4F6D8C'],
   ['brokerage', 'Index Brokerage', 'investment', 8500, '#4C8FB5'],
+  ['k401', 'Acme 401(k)', 'investment', 18000, '#7C3AED', { icon: 'shield' }],
   ['nre', 'Mumbai NRE Savings', 'nre', 250000, '#B5734C', { currency: 'INR' }],
   ['student', 'Grad school loan', 'loan', -24850, '#6D5DF6', { icon: 'graduation-cap' }],
   ['edu', 'Pune MTech loan', 'loan', 0, '#3B82F6', { currency: 'INR', icon: 'book-open' }],
@@ -71,6 +76,7 @@ const CATEGORIES: Array<[key: string, name: string, budget: number, color: strin
   ['travel', 'Travel', 300, '#7FA8C4', 'plane'],
   ['education', 'Education/Learning', 80, '#8A8F98', 'graduation-cap'],
   ['loans', 'Loan payments', 1500, '#4F6D8C', 'hand-coins', 'debt', 16000],
+  ['invest', 'Investment', 900, '#0E9F6E', 'trending-up', 'savings', 10000],
 ];
 
 const SOURCES: Array<[key: string, name: string, color: string, icon: string, treatment?: IncomeTreatment]> = [
@@ -453,6 +459,99 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     }),
   ];
 
+  /* ------------------------------- Investments ------------------------------ */
+  // Four fictional platforms, recorded cash only (no prices):
+  //  - Index Brokerage (USD, tracked by the brokerage account): the existing
+  //    "Monthly investing" transfers and quarterly dividends linked from
+  //    history, a deposit then a purchase from that cash, and a pre-tracking
+  //    record;
+  //  - Comet Exchange (crypto, USD, no wallet account): monthly purchases from
+  //    checking with a small fee, one withdrawal back to checking, and a
+  //    historical purchase;
+  //  - Kaveri Mutual Fund (INR): a monthly SIP from the NRE account;
+  //  - Acme 401(k) (USD): payroll contributions (not tracked here) with an
+  //    employer match, and a rollover recorded as history.
+  const platform = (key: string, name: string, accountName: string, currency: string, platformType: InvestmentPlatform['platformType'], icon: string, color: string, accountId: string | null, order: number): InvestmentPlatform => ({
+    id: id('iplat', key),
+    name,
+    accountName,
+    currency,
+    platformType,
+    icon,
+    color,
+    notes: '',
+    status: 'active',
+    accountId,
+    categoryId: null,
+    order,
+    updatedAt: T,
+    deleted: false,
+  });
+  const investmentPlatforms: InvestmentPlatform[] = [
+    platform('index', 'Index Brokerage', 'Individual', 'USD', 'brokerage', 'chart-candlestick', '#4C8FB5', A('brokerage'), 0),
+    platform('comet', 'Comet Exchange', '', 'USD', 'crypto', 'bitcoin', '#F59E0B', null, 1),
+    platform('kaveri', 'Kaveri Mutual Fund', 'SIP folio', 'INR', 'mutual_fund', 'chart-bar', '#10B981', null, 2),
+    platform('k401', 'Acme 401(k)', 'Traditional', 'USD', 'retirement', 'shield', '#7C3AED', A('k401'), 3),
+  ];
+  const P = (key: string) => investmentPlatforms.find((x) => x.id === id('iplat', key))!;
+  recurringEntries.push(
+    rec('sip', 'Kaveri SIP', 'transfer', 1000000, 'nre', null, 10, 'chart-bar', '#10B981', 10, { toAccountId: null, transferKind: 'transfer', anchorDate: day(first.y, first.m, 10), investment: { platformId: id('iplat', 'kaveri'), typeId: 'inv-mutual-funds', funding: 'tracked' } }),
+    rec('k401', 'Acme 401(k) payroll', 'transfer', 50000, 'k401', null, 15, 'shield', '#7C3AED', 11, { accountId: null, toAccountId: A('k401'), transferKind: 'transfer', anchorDate: day(first.y, first.m, 15), investment: { platformId: id('iplat', 'k401'), typeId: 'inv-401k', funding: 'untracked' } }),
+  );
+  const investmentActivities: InvestmentActivity[] = [];
+  const activity = (activityId: string, platformKey: string, a: Partial<InvestmentActivity> & Pick<InvestmentActivity, 'kind' | 'date' | 'amount'>, ledgerKey?: string) => {
+    if (!due(a.date)) return;
+    const pl = P(platformKey);
+    const row: InvestmentActivity = { id: activityId, platformId: pl.id, typeId: null, currency: pl.currency, asset: '', note: '', updatedAt: T, deleted: false, ...a };
+    if (ledgerKey) {
+      const plan = planLedger(row, pl, accounts, C('invest'));
+      if (plan.transfer) {
+        const txId = id('t', `inv-${ledgerKey}`);
+        transfers.push({ ...plan.transfer, id: txId, updatedAt: T, deleted: false });
+        row.txTable = 'transfers';
+        row.txId = txId;
+        row.managed = true;
+      }
+      if (plan.fee) {
+        const feeId = id('e', `invfee-${ledgerKey}`);
+        expenses.push({ ...plan.fee, id: feeId, updatedAt: T, deleted: false });
+        row.feeTxId = feeId;
+      }
+    }
+    investmentActivities.push(row);
+  };
+  const link = (table: 'transfers' | 'incomes', txId: string, platformKey: string, a: Partial<InvestmentActivity> & Pick<InvestmentActivity, 'kind' | 'date' | 'amount'>) =>
+    activity(investmentLinkId(table, txId), platformKey, { txTable: table, txId, managed: false, batch: id('batch', 'history'), ...a });
+
+  // History linked from existing transactions: nothing about them changes.
+  for (const t of transfers.filter((x) => x.name === 'Monthly investing')) link('transfers', t.id, 'index', { kind: 'invest', date: t.date, amount: t.amount, typeId: 'inv-etfs', asset: 'VTI', funding: 'tracked', accountId: t.fromAccountId });
+  for (const i of incomes.filter((x) => x.name === 'Quarterly dividend')) link('incomes', i.id, 'index', { kind: 'dividend', date: i.date, amount: i.amount, typeId: 'inv-etfs', asset: 'VTI', sourceId: i.sourceId });
+  // Records from before tracking began: no balance changes.
+  const back = (months_: number) => { const d = new Date(Date.UTC(first.y, first.m - 1 - months_, 6)); return day(d.getUTCFullYear(), d.getUTCMonth() + 1, 6); };
+  activity(id('inv', 'index-past'), 'index', { kind: 'invest', date: back(20), amount: 850000, typeId: 'inv-index-funds', asset: 'Total market index', funding: 'untracked', historical: true, note: 'Opening investments, before tracking here' });
+  activity(id('inv', 'comet-past'), 'comet', { kind: 'invest', date: back(10), amount: 100000, typeId: 'inv-crypto', asset: 'BTC', funding: 'untracked', historical: true, reference: 'CX-1187' });
+  activity(id('inv', 'k401-rollover'), 'k401', { kind: 'invest', date: back(14), amount: 1800000, typeId: 'inv-401k', funding: 'untracked', historical: true, note: 'Rollover from a previous employer plan' });
+
+  for (const { y, m, i } of months) {
+    const D = (d: number) => day(y, m, d);
+    // Crypto: $150 from checking each month after the first, with a $1.50 fee.
+    if (i >= 1) activity(id('inv', `comet-${i}`), 'comet', { kind: 'invest', date: D(8), amount: 15000, fees: 150, typeId: 'inv-crypto', asset: i % 2 ? 'BTC' : 'ETH', funding: 'tracked', accountId: A('checking') }, `comet-${i}`);
+    // SIP: ₹10,000 from the NRE account, logged from the recurring entry.
+    const sipDue = D(10);
+    activity(occurrenceActivityId(id('rec', 'sip'), sipDue), 'kaveri', { kind: 'invest', date: sipDue, amount: 1000000, typeId: 'inv-mutual-funds', asset: 'Kaveri Flexi Cap', funding: 'tracked', accountId: A('nre'), recurringId: id('rec', 'sip'), occurrence: sipDue }, `sip-${i}`);
+    // 401(k): $500 from payroll (not tracked here) and a $250 employer match.
+    const k401Due = D(15);
+    activity(occurrenceActivityId(id('rec', 'k401'), k401Due), 'k401', { kind: 'invest', date: k401Due, amount: 50000, typeId: 'inv-401k', funding: 'untracked', note: 'Payroll deduction', recurringId: id('rec', 'k401'), occurrence: k401Due }, `k401-${i}`);
+    activity(id('inv', `match-${i}`), 'k401', { kind: 'contribution', date: k401Due, amount: 25000, typeId: 'inv-401k', funding: 'third_party', contributor: 'employer', payer: 'Acme Corp' }, `match-${i}`);
+  }
+  // A deposit then a purchase from that cash: $500 invested, not $1,000.
+  const m3 = months[3];
+  activity(id('inv', 'index-deposit'), 'index', { kind: 'deposit', date: day(m3.y, m3.m, 4), amount: 50000, funding: 'tracked', accountId: A('checking') }, 'index-deposit');
+  activity(id('inv', 'index-buy'), 'index', { kind: 'buy', date: day(m3.y, m3.m, 5), amount: 50000, typeId: 'inv-stocks', asset: 'MSFT', quantity: 1.2 });
+  // Some crypto taken back out to checking. Not income.
+  const m4 = months[4];
+  activity(id('inv', 'comet-out'), 'comet', { kind: 'withdrawal', date: day(m4.y, m4.m, 21), amount: 30000, typeId: 'inv-crypto', asset: 'BTC', accountId: A('checking') }, 'comet-out');
+
   const savingsGoals: SavingsGoal[] = [
     { id: id('goal', 'emergency'), name: 'Emergency fund', targetAmount: 2000000, savedAmount: 0, currency: 'USD', icon: 'shield-alert', color: '#2F7A55', order: 0, accountId: A('savings'), updatedAt: T, deleted: false },
     { id: id('goal', 'japan'), name: 'Kyoto trip', targetAmount: 450000, savedAmount: 182000, currency: 'USD', icon: 'plane', color: '#7FA8C4', order: 1, accountId: null, updatedAt: T, deleted: false },
@@ -473,6 +572,9 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     recurringEntries,
     loans,
     loanEvents,
+    investmentPlatforms,
+    investmentTypes: [],
+    investmentActivities: investmentActivities.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),
     settings: { id: 'settings', currency: 'USD', locale: 'en-US', updatedAt: T },
   };
 }

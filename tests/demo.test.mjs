@@ -55,6 +55,44 @@ eq('demo loan splits are all recorded', sums.every((x) => x.unconfirmed.count ==
 eq('an older payment is offered as a match inside the opening balance', L.suggestMatches(sums[0], snap, 'USD').map((m) => [m.name, m.beforeOpening]), [['Brightpath student loan payment', true]]);
 eq('loan payments never count as income', acc.totalsOf(mv.filter((m) => m.kind === 'loan_repayment')).income, 0);
 
+// Investments: fictional platforms, recorded cash only.
+const I = load(resolve(here, '../src/lib/investments.ts'));
+const inv = [...snap.investmentPlatforms, ...snap.investmentActivities];
+eq('investment rows are demo rows (links and logged occurrences take their id from one)', inv.every((r) => r.id.startsWith('demo-') || r.id.startsWith('invlink_transfers_demo-') || r.id.startsWith('invlink_incomes_demo-') || r.id.startsWith('invocc_demo-rec-')), true);
+eq('investment ids are unique', new Set(inv.map((r) => r.id)).size, inv.length);
+eq('four platforms: brokerage, crypto, INR mutual fund, 401(k)', snap.investmentPlatforms.map((p) => [p.platformType, p.currency]), [['brokerage', 'USD'], ['crypto', 'USD'], ['mutual_fund', 'INR'], ['retirement', 'USD']]);
+eq('nothing dated after today', snap.investmentActivities.every((a) => a.date <= today), true);
+const kinds = new Set(snap.investmentActivities.map((a) => a.kind));
+eq('covers invest, deposit, buy, contribution, withdrawal and dividend', ['invest', 'deposit', 'buy', 'contribution', 'withdrawal', 'dividend'].every((k) => kinds.has(k)), true);
+eq('has linked, historical, recurring and employer rows', [
+  snap.investmentActivities.some((a) => a.txTable && !a.managed),
+  snap.investmentActivities.some((a) => a.historical),
+  snap.investmentActivities.some((a) => a.recurringId),
+  snap.investmentActivities.some((a) => a.contributor === 'employer'),
+], [true, true, true, true]);
+const managedTx = new Set(snap.investmentActivities.filter((a) => a.managed).map((a) => a.txId));
+eq('every managed activity has its transaction', [...managedTx].every((t) => snap.transfers.some((x) => x.id === t)), true);
+eq('every linked activity points at a real transaction', snap.investmentActivities.filter((a) => a.txTable && !a.managed).every((a) => snap[a.txTable].some((x) => x.id === a.txId)), true);
+const ov = I.investmentOverview(snap, today, '2026-12');
+const usd = ov.all.get('USD');
+const inr = ov.all.get('INR');
+eq('USD and INR figures are kept apart', [ov.all.has('USD'), ov.all.has('INR'), ov.currencies.length], [true, true, 2]);
+eq('SIP: six months of 10,000 rupees', inr.putIn, 6 * 1000000);
+const idx = ov.platforms.find((p) => p.platform.id === 'demo-iplat-index');
+const linkedIn = snap.investmentActivities.filter((a) => a.platformId === 'demo-iplat-index' && a.kind === 'invest' && !a.historical).reduce((s, a) => s + a.amount, 0);
+const divs = snap.investmentActivities.filter((a) => a.platformId === 'demo-iplat-index' && a.kind === 'dividend').reduce((s, a) => s + a.amount, 0);
+eq('deposit then buy: $500 put in once (plus links and the pre-tracking record); platform cash holds only the dividends', [idx.all.putIn, idx.cash], [linkedIn + 50000 + 850000, divs]);
+eq('net = put in minus withdrawn', usd.net, usd.putIn - usd.withdrawn);
+eq('employer money is from others, not yours', usd.fromOthers, snap.investmentActivities.filter((a) => a.kind === 'contribution').reduce((s, a) => s + a.amount, 0));
+eq('investment withdrawals and employer matches are never income', acc.totalsOf(mv.filter((m) => m.invested || (m.kind === 'transfer' && !m.income))).income, 0);
+eq('brokerage balance = opening + linked transfers + deposit', bal.get('demo-acct-brokerage'), 850000 + snap.transfers.filter((t) => t.toAccountId === 'demo-acct-brokerage').reduce((s, t) => s + t.amount, 0) + snap.incomes.filter((i) => i.accountId === 'demo-acct-brokerage').reduce((s, i) => s + i.amount, 0));
+eq('401(k) balance = opening + payroll + match (historical rollover adds nothing)', bal.get('demo-acct-k401'), 1800000 + snap.investmentActivities.filter((a) => a.platformId === 'demo-iplat-k401' && !a.historical).reduce((s, a) => s + a.amount, 0));
+const openInv = rec.openOccurrences(snap.recurringEntries, [...snap.expenses, ...snap.incomes, ...snap.transfers, ...snap.investmentActivities], today, '2027-01-21');
+eq('logged SIP months are not offered again', open.concat(openInv).some((o) => o.entry.id === 'demo-rec-sip' && o.dueDate === '2026-12-10'), false);
+eq('next SIP is offered', openInv.some((o) => o.entry.id === 'demo-rec-sip' && o.dueDate === '2027-01-10'), true);
+eq('in the Investment category only fees are spending', mv.filter((m) => m.categoryId === 'demo-cat-invest' && m.spending > 0).every((m) => m.kind === 'fee'), true);
+eq('the Investment budget counts the investing', mv.filter((m) => m.categoryId === 'demo-cat-invest' && m.budget > 0 && m.kind !== 'fee').length > 0, true);
+
 eq('demo and real databases have different names', mode.DEMO_DB_NAME !== mode.REAL_DB_NAME, true);
 eq('outside a browser demo mode is off', mode.IS_DEMO, false);
 

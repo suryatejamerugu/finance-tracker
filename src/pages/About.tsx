@@ -127,6 +127,26 @@ export function About() {
         </p>
       </Section>
 
+      <Section title="Investments">
+        <p>
+          The Investments card tracks the money you put into investment platforms and take out of them: how much, when, where and from which account. It
+          records cash only. There are no prices, market values, gains or performance, and nothing is looked up online.
+        </p>
+        <p>
+          Add a platform, then <Kbd>Log investment</Kbd>. Paid from an account you track, that account goes down once and the money counts toward your
+          Investment budget, not your spending. Paid from an account you don't track, or by an employer, no balance of yours changes. Withdrawals back to
+          your account are not income, and fees are spending.
+        </p>
+        <p>
+          For older investments, add a past investment (a record only) or link transactions you already have. Linking never changes or deletes a
+          transaction, and unlinking keeps it. You choose whether a linked purchase counts as investing instead of spending.
+        </p>
+        <p>
+          <B>Net contributions</B> is money put in minus money withdrawn. It is not what your investments are worth. Investment accounts in your Wallet show
+          their recorded balance, which is what the <B>Accounts</B> figure adds up, not their market value. Platforms without a Wallet account are not in it.
+        </p>
+      </Section>
+
       <Section title="How totals are calculated">
         <p>
           <B>Income</B> is money you earned, such as salary, dividends and interest. Transfers, card payments, loans, refunds and credit limit changes are not

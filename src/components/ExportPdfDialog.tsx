@@ -273,7 +273,7 @@ export function ExportPdfDialog({
             <fieldset>
               <legend className={label}>Include</legend>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {PDF_SECTIONS.filter((s) => s.value !== 'loans' || (data?.loans ?? []).some((l) => !l.deleted)).map((s) => (
+                {PDF_SECTIONS.filter((s) => (s.value !== 'loans' || (data?.loans ?? []).some((l) => !l.deleted)) && (s.value !== 'investments' || (data?.investmentActivities ?? []).some((a) => !a.deleted))).map((s) => (
                   <label key={s.value} className="flex items-center gap-2 text-[13px] text-ink">
                     <input type="checkbox" checked={sections.has(s.value)} onChange={() => toggleSection(s.value)} />
                     {s.label}

@@ -1,8 +1,9 @@
-import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, ISOMonth, Loan, LoanEvent, RecurringEntry, Transfer } from '../types';
+import type { Account, Category, Cents, Expense, Income, IncomeCategory, InvestmentActivity, InvestmentPlatform, ISODate, ISOMonth, Loan, LoanEvent, RecurringEntry, Transfer } from '../types';
 import { buildMovements, canonicalAliases, MOVEMENT_LABELS, totalsOf, type Movement, type MovementKind, type Totals } from './accounting';
 import { reviewFlags, type ReviewItem } from './review';
 import { lastDayOf } from './recurrence';
 import { LOAN_STATUS_LABELS, principalOn, summarizeLoans } from './loans';
+import { addActivity, liveActivities, zeroFigures, type Figures } from './investments';
 
 /**
  * Everything a PDF report shows, computed before any drawing happens so the
@@ -23,6 +24,17 @@ export interface ReportInput {
   loans?: Loan[];
   loanEvents?: LoanEvent[];
   recurringEntries?: RecurringEntry[];
+  /** Optional: investments for the "Investments" section (and so linked rows are classified as everywhere else). */
+  investmentPlatforms?: InvestmentPlatform[];
+  investmentActivities?: InvestmentActivity[];
+}
+
+/** One investment platform in the report's currency: recorded cash in the period and net contributions to its end. Never market value. */
+export interface ReportInvestmentRow {
+  name: string;
+  period: Figures;
+  /** Net contributions recorded up to the end of the period. */
+  netToDate: Cents;
 }
 
 /** One loan in the report's currency: recorded figures for the period, plus what is owed at its end. */
@@ -103,6 +115,8 @@ export interface ReportModel {
   filtered: boolean;
   /** Loans in this currency (empty when there are none or none were given). */
   loans: ReportLoanRow[];
+  /** Investment platforms in this currency with activity (empty when none). */
+  investments: ReportInvestmentRow[];
 }
 
 export const UNCATEGORIZED = 'Uncategorized';
@@ -253,7 +267,26 @@ export function buildReport(
     otherCurrencies,
     filtered: !!opts.onlyKeys,
     loans: reportLoans(input, period, currency, today),
+    investments: reportInvestments(input, period, currency),
   };
+}
+
+function reportInvestments(input: ReportInput, period: ReportPeriod, currency: string): ReportInvestmentRow[] {
+  if (!input.investmentPlatforms?.length || !input.investmentActivities?.length) return [];
+  const acts = liveActivities({ investmentPlatforms: input.investmentPlatforms, investmentActivities: input.investmentActivities });
+  const rows: ReportInvestmentRow[] = [];
+  for (const p of input.investmentPlatforms.filter((x) => !x.deleted && x.currency === currency).sort((a, b) => a.order - b.order)) {
+    const mine = acts.filter((a) => (a.platformId === p.id || a.toPlatformId === p.id) && a.currency === currency && a.date <= period.to);
+    if (!mine.length) continue;
+    const inPeriod = zeroFigures();
+    const toDate = zeroFigures();
+    for (const a of mine) {
+      addActivity(toDate, a, p.id);
+      if (a.date >= period.from) addActivity(inPeriod, a, p.id);
+    }
+    rows.push({ name: p.name, period: inPeriod, netToDate: toDate.net });
+  }
+  return rows;
 }
 
 function reportLoans(input: ReportInput, period: ReportPeriod, currency: string, today: ISODate): ReportLoanRow[] {

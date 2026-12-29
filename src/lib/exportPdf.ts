@@ -458,6 +458,29 @@ export function renderReportPdf(model: ReportModel, opts: PdfRenderOptions, font
   }
 
   /* ------------------------------- Statement ----------------------------- */
+  if (sections.has('investments') && model.investments.length) {
+    heading('Investments', 40);
+    para('Recorded cash put into and taken out of investment platforms in this period. These are not market values, gains or performance. Money moved into an investment is not spending (fees are), withdrawals are not income, and employer contributions are not your income.');
+    const rows = model.investments;
+    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((n, r) => n + f(r), 0);
+    autoTable(doc, {
+      ...tableBase,
+      startY: y,
+      head: [['Platform', 'Put in', 'From others', 'Withdrawn', 'Net in period', 'Net contributions to date']],
+      body: rows.map((r) => [t(r.name), moneyAbs(r.period.putIn), r.period.fromOthers ? moneyAbs(r.period.fromOthers) : '', r.period.withdrawn ? moneyAbs(r.period.withdrawn) : '', moneyPlain(r.period.net), moneyPlain(r.netToDate)]),
+      foot: rows.length > 1 ? [['All platforms', moneyAbs(sum((r) => r.period.putIn)), moneyAbs(sum((r) => r.period.fromOthers)), moneyAbs(sum((r) => r.period.withdrawn)), moneyPlain(sum((r) => r.period.net)), moneyPlain(sum((r) => r.netToDate))]] : undefined,
+      footStyles: { font: FONT, fontStyle: 'bold', fillColor: [255, 255, 255], textColor: INK, lineWidth: { top: 0.3 } as never, lineColor: [156, 163, 175] },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } },
+      didParseCell: (d) => {
+        if ((d.section === 'head' || d.section === 'foot') && d.column.index >= 1) d.cell.styles.halign = 'right';
+      },
+    });
+    y = (doc.lastAutoTable?.finalY ?? y) + 4;
+    const fees = sum((r) => r.period.fees);
+    if (fees) para(`Investment fees in this period: ${moneyAbs(fees)}. Fees paid from a tracked account count as spending.`);
+    y += 6;
+  }
+
   if (sections.has('loans') && model.loans.length) {
     heading('Loans and repayments', 40);
     para('Recorded figures for this period. Principal repaid reduces what you owe and is not spending; only interest and fees count as spending. Payments made by someone else reduce the loan but are not your spending.');

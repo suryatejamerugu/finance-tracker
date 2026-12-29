@@ -7,6 +7,7 @@ import { availableCurrencies, incomeRows, live, REPORT_RANGES, spendingRows, tre
 import { accountBalances, buildMovements } from '../lib/accounting';
 import { summarizeLoans } from '../lib/loans';
 import { LoanReport } from '../components/loans/LoanReport';
+import { InvestmentReport } from '../components/investments/InvestmentReport';
 import { formatMoney, shortDate, shortMonthLabel, todayISO } from '../lib/money';
 import { SpendingTrend } from '../components/SpendingTrend';
 import { IncomeTrend } from '../components/IncomeTrend';
@@ -171,6 +172,7 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
       </div>
 
       <div className="intro-rise" style={{ ['--i' as string]: 4 }}>
+        <InvestmentReport data={data} currency={currency} months={loanMonths} today={today} locale={locale} hidden={hideBalances} />
         <LoanReport
           summaries={loanSummaries}
           accounts={data.accounts}

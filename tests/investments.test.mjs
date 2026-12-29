@@ -433,4 +433,33 @@ function base() {
   eq('no investment data: overview empty', I.investmentOverview(base(), '2026-12-29').all.size, 0);
 }
 
+/* ------------------------------ Statements and the PDF report ------------------------------ */
+{
+  const rep = load(resolve(here, '../src/lib/pdfReport.ts'));
+  const acts = [
+    activity('r1', 'invest', 'p1', '2026-10-05', 50000, 'USD', { funding: 'untracked', historical: true }),
+    activity('r2', 'invest', 'p1', '2026-11-05', 20000, 'USD', { funding: 'untracked', historical: true }),
+    activity('r3', 'withdrawal', 'p1', '2026-11-20', 5000, 'USD', { historical: true }),
+    activity('r4', 'contribution', 'p4', '2026-11-15', 7000, 'USD', { contributor: 'employer', historical: true }),
+    activity('r5', 'invest', 'p3', '2026-11-10', 1000000, 'INR', { funding: 'untracked', historical: true }),
+    activity('r6', 'invest', 'p1', '2026-12-05', 9000, 'USD', { funding: 'untracked', historical: true }),
+  ];
+  const data = { ...base(), investmentActivities: acts };
+  const st = I.statementModel(data, { platformId: 'p1', from: '2026-11-01', to: '2026-11-30' });
+  eq('statement: only that platform and range, oldest first', st.rows.map((r) => r.activity.id), ['r2', 'r3']);
+  eq('statement totals: put in, withdrawn, net', [st.totals[0].currency, st.totals[0].figures.putIn, st.totals[0].figures.withdrawn, st.totals[0].figures.net], ['USD', 20000, 5000, 15000]);
+  const all = I.statementModel(data, { platformId: null, from: '', to: '' });
+  eq('all-platform statement keeps currencies apart', all.totals.map((t) => t.currency).sort(), ['INR', 'USD']);
+  eq('csv says recorded, not market value', I.statementCsv(all.rows, 'Test').toLowerCase().includes('not market value'), true);
+
+  const input = { accounts, categories: cats, incomeCategories: [], expenses: [], incomes: [], transfers: [], investmentPlatforms: platforms, investmentActivities: acts };
+  const model = rep.buildReport(input, { period: { from: '2026-11-01', to: '2026-11-30' }, currency: 'USD', homeCurrency: 'USD', today: '2026-12-29' });
+  eq('report: USD platforms with activity up to the period end', model.investments.map((r) => r.name), ['Harbor Brokerage', 'Northwind 401(k)']);
+  eq('report: period figures and net to date', model.investments.map((r) => [r.period.putIn, r.period.withdrawn, r.period.fromOthers, r.netToDate]), [[20000, 5000, 0, 65000], [7000, 0, 7000, 7000]]);
+  eq('report: later activity is left out of net to date', model.investments[0].netToDate, 50000 + 20000 - 5000);
+  eq('report: INR platform only in an INR report', rep.buildReport(input, { period: { from: '2026-11-01', to: '2026-11-30' }, currency: 'INR', homeCurrency: 'USD', today: '2026-12-29' }).investments.map((r) => [r.name, r.period.putIn]), [['Sahyadri Funds', 1000000]]);
+  eq('report: historical records change no totals', [model.totals.income, model.totals.spending], [0, 0]);
+  eq('report without investments: empty section', rep.buildReport({ ...input, investmentPlatforms: [], investmentActivities: [] }, { period: { from: '2026-11-01', to: '2026-11-30' }, currency: 'USD', homeCurrency: 'USD', today: '2026-12-29' }).investments, []);
+}
+
 process.exit(done() ? 1 : 0);
