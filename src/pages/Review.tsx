@@ -165,7 +165,7 @@ export function Review({ hideBalances, userLabel }: PageProps) {
             <BudgetTable review={review} money={money} />
           </SpatialCard>
 
-          <div className="intro-rise mt-4 grid gap-4 lg:grid-cols-2" style={{ ['--i' as string]: 4 }}>
+          <div className="intro-rise mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2" style={{ ['--i' as string]: 4 }}>
             <SpatialCard className="p-5" aria-labelledby="recurring-title">
               <CardHeader id="recurring-title" title="Recurring this month" />
               {review.recurring.length === 0 ? (

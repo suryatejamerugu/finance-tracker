@@ -1,3 +1,4 @@
+import { db } from '../lib/db';
 import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { ChevronDown, Layers, List, Pencil, Plus, Scale, Trash2, WalletCards } from 'lucide-react';
 import type { Account, AccountStatus, Expense, Income, Settings, Transfer } from '../types';
@@ -178,7 +179,9 @@ export function DigitalWallet({
   }
 
   async function remove(name: string, id: string) {
-    if (!window.confirm(`Delete "${name}"? Its past transactions stay in your ledger but will no longer show an account name.`)) return;
+    const hasLoan = (await db.loans.where('accountId').equals(id).toArray()).some((l) => !l.deleted);
+    const extra = hasLoan ? ' Its loan details and rate history are kept but hidden; undo brings them back.' : '';
+    if (!window.confirm(`Delete "${name}"? Its past transactions stay in your ledger but will no longer show an account name.${extra}`)) return;
     await softDelete('accounts', id);
     onChanged();
   }

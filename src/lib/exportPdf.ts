@@ -691,7 +691,7 @@ export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatement
   const s = summary;
   const tiles: Array<[string, string, string]> = [
     [s.unconfirmed.count ? 'Principal owed (unconfirmed)' : 'Principal owed', money(Math.max(0, s.outstanding)), s.totalOwed.includesAccrued ? `Known total ${money(s.totalOwed.amount)}` : 'Recorded'],
-    ['Paid since tracking', money(s.tracked.paid), `${s.tracked.payments} payments`],
+    [s.loan.origin === 'new' ? 'Paid so far' : 'Paid since tracking', money(s.tracked.paid), `${s.tracked.payments} ${s.tracked.payments === 1 ? 'payment' : 'payments'}`],
     ['Principal paid', money(s.tracked.principal), s.unconfirmed.count ? `${s.unconfirmed.count} without a split` : 'Recorded'],
     ['Interest and fees paid', money(s.tracked.interest + s.tracked.fees), 'Recorded'],
     ['Rate now', s.rate != null ? `${s.rate}% ${s.loan.rateType}` : 'Not set', s.loan.benchmark || ''],

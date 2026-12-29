@@ -267,8 +267,8 @@ export default function LoanDetailSheet({
 
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-2xl border border-rule p-4 text-[12.5px] sm:grid-cols-3">
                   <Fig label="Approved amount" value={s.loan.approvedAmount != null ? m(s.loan.approvedAmount) : 'Not set'} />
-                  <Fig label="Disbursed" value={s.disbursed != null ? m(s.disbursed) : 'Not known'} hint={s.loan.origin === 'existing' && s.loan.borrowedBefore == null ? 'Add the original amount in Edit' : undefined} />
-                  <Fig label="Paid since tracking" value={m(s.tracked.paid)} hint={`${s.tracked.payments} ${s.tracked.payments === 1 ? 'payment' : 'payments'}`} />
+                  <Fig label={s.loan.origin === 'existing' && s.tracked.disbursements === 0 ? 'Originally borrowed' : 'Disbursed'} value={s.disbursed != null ? m(s.disbursed) : 'Not known'} hint={s.loan.origin === 'existing' && s.loan.borrowedBefore == null ? 'Add the original amount in Edit' : undefined} />
+                  <Fig label={s.loan.origin === 'new' ? 'Paid so far' : 'Paid since tracking'} value={m(s.tracked.paid)} hint={`${s.tracked.payments} ${s.tracked.payments === 1 ? 'payment' : 'payments'}`} />
                   <Fig label="Principal paid" value={m(principalPaid)} hint={s.unconfirmed.count ? 'Includes unsplit payments' : undefined} />
                   <Fig label="Interest paid" value={m(s.tracked.interest)} />
                   <Fig label="Fees paid" value={m(s.tracked.fees)} />

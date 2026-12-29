@@ -38,8 +38,10 @@ export function LoanReport({
   const totals = byMonth.reduce((t, r) => ({ principal: t.principal + r.principal, interest: t.interest + r.interest + r.fees, unsplit: t.unsplit + r.unsplit }), { principal: 0, interest: 0, unsplit: 0 });
   const trends = inCurrency.map((s) => balanceTrend(s, months));
   const trend = months.map((month, i) => {
-    const known = trends.map((t) => t[i].owed).filter((v): v is Cents => v != null);
-    return { label: shortMonthLabel(month, locale), owed: known.length ? known.reduce((a, b) => a + b, 0) : null };
+    // Only months where every loan was being tracked: a loan starting to be tracked is not new borrowing.
+    const values = trends.map((t) => t[i].owed);
+    const complete = values.every((v) => v != null);
+    return { label: shortMonthLabel(month, locale), owed: complete ? values.reduce<Cents>((a, b) => a + (b ?? 0), 0) : null };
   });
   const owed = owedByCurrency(inCurrency)[0]?.amount ?? 0;
   const cardDebt = accounts
@@ -95,6 +97,7 @@ export function LoanReport({
             </div>
             <div>
               <h3 className="mb-1 text-[13px] font-medium text-ink">Loan principal owed</h3>
+              <p className="-mt-0.5 mb-1 text-[11px] text-faint">From the month every loan here was being tracked.</p>
               <PrincipalTrend points={trend} color="var(--color-brand)" locale={locale} currency={currency} money={money} hidden={hidden} />
             </div>
           </div>
@@ -103,13 +106,13 @@ export function LoanReport({
               <h3 className="mb-1.5 text-[13px] font-medium text-ink">Coming up</h3>
               <ul className="divide-y divide-rule rounded-2xl border border-rule text-[12.5px]">
                 {due.slice(0, 8).map(({ s, o }) => (
-                  <li key={`${s.loan.id}-${o.dueDate}`} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <li key={`${s.loan.id}-${o.dueDate}`} className="grid grid-cols-[minmax(0,1fr)_auto_7.5rem] items-center gap-3 px-3 py-2">
                     <span className="min-w-0 truncate text-ink">{s.account.name}</span>
                     <span className={`shrink-0 ${o.status === 'overdue' ? 'text-over' : 'text-faint'}`}>
                       {new Date(`${o.effectiveDate}T00:00:00`).toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' })}
                       {o.status === 'overdue' ? ' · overdue' : ''}
                     </span>
-                    <span className="num shrink-0 text-ink">{money(o.amount)}</span>
+                    <span className="num text-right text-ink">{money(o.amount)}</span>
                   </li>
                 ))}
               </ul>
