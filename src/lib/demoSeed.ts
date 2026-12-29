@@ -525,7 +525,7 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
 
   // History linked from existing transactions: nothing about them changes.
   for (const t of transfers.filter((x) => x.name === 'Monthly investing')) link('transfers', t.id, 'index', { kind: 'invest', date: t.date, amount: t.amount, typeId: 'inv-etfs', asset: 'VTI', funding: 'tracked', accountId: t.fromAccountId });
-  for (const i of incomes.filter((x) => x.name === 'Quarterly dividend')) link('incomes', i.id, 'index', { kind: 'dividend', date: i.date, amount: i.amount, typeId: 'inv-etfs', asset: 'VTI', sourceId: i.sourceId });
+  for (const i of incomes.filter((x) => x.name === 'Quarterly dividend')) link('incomes', i.id, 'index', { kind: 'dividend', date: i.date, amount: i.amount, typeId: 'inv-etfs', asset: 'VTI', sourceId: i.sourceId, accountId: i.accountId });
   // Records from before tracking began: no balance changes.
   const back = (months_: number) => { const d = new Date(Date.UTC(first.y, first.m - 1 - months_, 6)); return day(d.getUTCFullYear(), d.getUTCMonth() + 1, 6); };
   activity(id('inv', 'index-past'), 'index', { kind: 'invest', date: back(20), amount: 850000, typeId: 'inv-index-funds', asset: 'Total market index', funding: 'untracked', historical: true, note: 'Opening investments, before tracking here' });

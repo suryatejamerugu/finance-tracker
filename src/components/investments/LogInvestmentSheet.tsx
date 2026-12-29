@@ -248,6 +248,7 @@ export function LogInvestmentSheet({
                 <div className="flex gap-2">
                   <select
                     className={FIELD}
+                    aria-label={kind === 'move' ? 'From platform' : 'Platform'}
                     value={platformId}
                     onChange={(e) => (e.target.value === '__new' ? setAddingPlatform(true) : setPlatformId(e.target.value))}
                     disabled={linked || !!entry}
@@ -266,7 +267,7 @@ export function LogInvestmentSheet({
               </Field>
               {TYPED.has(kind) ? (
                 <Field label="Investment type (optional)">
-                  <select className={FIELD} value={typeId} onChange={(e) => setTypeId(e.target.value)}>
+                  <select className={FIELD} value={typeId} onChange={(e) => setTypeId(e.target.value)} aria-label="Investment type">
                     <option value="">{kind === 'deposit' ? 'Not invested yet' : 'Not set'}</option>
                     {types
                       .filter((t) => !t.hidden || t.id === typeId)
@@ -279,7 +280,7 @@ export function LogInvestmentSheet({
                 </Field>
               ) : kind === 'move' ? (
                 <Field label="To platform">
-                  <select className={FIELD} value={toPlatformId} onChange={(e) => setToPlatformId(e.target.value)} required>
+                  <select className={FIELD} value={toPlatformId} onChange={(e) => setToPlatformId(e.target.value)} required aria-label="To platform">
                     <option value="">Choose…</option>
                     {platforms
                       .filter((p) => p.id !== platformId)
@@ -292,7 +293,7 @@ export function LogInvestmentSheet({
                 </Field>
               ) : kind === 'adjustment' ? (
                 <Field label="Direction">
-                  <select className={FIELD} value={direction} onChange={(e) => setDirection(e.target.value as 'in' | 'out')}>
+                  <select className={FIELD} value={direction} onChange={(e) => setDirection(e.target.value as 'in' | 'out')} aria-label="Direction">
                     <option value="in">Adds to platform cash</option>
                     <option value="out">Takes from platform cash</option>
                   </select>
@@ -331,7 +332,7 @@ export function LogInvestmentSheet({
 
             {usesAccount && !linked && (
               <Field label={kind === 'withdrawal' ? 'Paid into' : kind === 'dividend' ? 'Paid into (optional)' : 'Funding account'} hint={kind === 'withdrawal' && !own ? 'Leave as not tracked if it went to an account that isn’t in this app.' : undefined}>
-                <select className={FIELD} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <select className={FIELD} value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label={kind === 'withdrawal' ? 'Paid into' : kind === 'dividend' ? 'Paid into (optional)' : 'Funding account'}>
                   {(kind === 'withdrawal' || kind === 'dividend') && <option value="">{kind === 'dividend' ? 'Kept on the platform' : 'An account not tracked here'}</option>}
                   {accounts
                     .filter((a) => a.id !== platform?.accountId)
@@ -347,7 +348,7 @@ export function LogInvestmentSheet({
             {(effectiveFunding === 'third_party' && (funded || kind === 'contribution')) && !linked && (
               <div className="grid grid-cols-1 gap-3 rounded-2xl border border-rule bg-raised/30 p-4 sm:grid-cols-2">
                 <Field label="Contributor">
-                  <select className={FIELD} value={contributor} onChange={(e) => setContributor(e.target.value as typeof contributor)}>
+                  <select className={FIELD} value={contributor} onChange={(e) => setContributor(e.target.value as typeof contributor)} aria-label="Contributor">
                     {(Object.keys(CONTRIBUTOR_LABELS) as Array<keyof typeof CONTRIBUTOR_LABELS>).map((k) => (
                       <option key={k} value={k}>
                         {CONTRIBUTOR_LABELS[k]}
@@ -387,7 +388,7 @@ export function LogInvestmentSheet({
 
             {kind === 'dividend' && (
               <Field label="Record as income (optional)" hint="Only if you want it in your income. Otherwise it is kept with the investment.">
-                <select className={FIELD} value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+                <select className={FIELD} value={sourceId} onChange={(e) => setSourceId(e.target.value)} aria-label="Record as income">
                   <option value="">Don’t record as income</option>
                   {data.incomeCategories
                     .filter((c) => !c.deleted)

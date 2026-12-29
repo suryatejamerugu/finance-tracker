@@ -388,14 +388,14 @@ function PlatformsTab({
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1.5 pl-[52px]">
                     {p.platform.status === 'active' && (
-                      <button type="button" className={SMALL} onClick={() => onLog(p.platform.id)}>
+                      <button type="button" className={SMALL} onClick={() => onLog(p.platform.id)} aria-label={`Log on ${p.platform.name}`}>
                         <Plus size={12} aria-hidden="true" /> Log
                       </button>
                     )}
-                    <button type="button" className={SMALL} onClick={() => onShowActivity(p.platform.id)}>
+                    <button type="button" className={SMALL} onClick={() => onShowActivity(p.platform.id)} aria-label={`Activity on ${p.platform.name}`}>
                       Activity
                     </button>
-                    <button type="button" className={SMALL} onClick={() => onEdit(p.platform)}>
+                    <button type="button" className={SMALL} onClick={() => onEdit(p.platform)} aria-label={`Edit ${p.platform.name}`}>
                       <Pencil size={12} aria-hidden="true" /> Edit
                     </button>
                     {p.platform.status === 'active' ? (
@@ -406,12 +406,12 @@ function PlatformsTab({
                         <button type="button" className={SMALL} onClick={() => move(p.platform.id, 1)} disabled={i === g.list.length - 1} aria-label={`Move ${p.platform.name} down`}>
                           <ArrowDown size={12} aria-hidden="true" />
                         </button>
-                        <button type="button" className={SMALL} onClick={() => void run(() => setPlatformStatus(p.platform.id, 'archived'))}>
+                        <button type="button" className={SMALL} onClick={() => void run(() => setPlatformStatus(p.platform.id, 'archived'))} aria-label={`Archive ${p.platform.name}`}>
                           <Archive size={12} aria-hidden="true" /> Archive
                         </button>
                       </>
                     ) : (
-                      <button type="button" className={SMALL} onClick={() => void run(() => setPlatformStatus(p.platform.id, 'active'))}>
+                      <button type="button" className={SMALL} onClick={() => void run(() => setPlatformStatus(p.platform.id, 'active'))} aria-label={`Restore ${p.platform.name}`}>
                         <RotateCcw size={12} aria-hidden="true" /> Restore
                       </button>
                     )}

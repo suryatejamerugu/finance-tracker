@@ -141,6 +141,9 @@ function ledger({ expenses = [], incomes = [], transfers = [], investmentActivit
   eq('platform cash after deposit and purchase: 0', I.platformCash([w.activity, wb.activity], 'p1'), 0);
   eq('platform cash after the deposit alone: 500', I.platformCash([w.activity], 'p1'), 50000);
   eq('platform cash unknown without deposits or sales', I.platformCash([wb.activity], 'p1'), null);
+  const div = (acct) => activity('dv', 'dividend', 'p1', '2026-12-04', 1000, 'USD', { accountId: acct });
+  eq('a dividend paid into the platform\'s own account stays as platform cash', I.platformCash([w.activity, div('brk')], 'p1', 'brk'), 51000);
+  eq('a dividend paid out to the bank does not', I.platformCash([w.activity, div('bank')], 'p1', 'brk'), 50000);
   eq('platform cash that would go negative is shown as not known', I.platformCash([w.activity, activity('b2', 'buy', 'p1', '2026-12-03', 90000, 'USD')], 'p1'), null);
   const L = ledger({ transfers: [...w.transfers, ...wb.transfers], investmentActivities: [w.activity, wb.activity] });
   eq('bank moved once by the deposit only', L.b('bank'), 950000);

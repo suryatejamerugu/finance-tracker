@@ -462,7 +462,8 @@ export interface PlatformSummary {
   byType: Map<string, Cents>;
 }
 
-export function platformCash(activities: InvestmentActivity[], platformId: string): Cents | null {
+/** `platformAccountId`: the platform's own wallet account, if any; a dividend paid into it stays on the platform. */
+export function platformCash(activities: InvestmentActivity[], platformId: string, platformAccountId: string | null = null): Cents | null {
   let known = false;
   let cash = 0;
   for (const a of activities) {
@@ -480,7 +481,7 @@ export function platformCash(activities: InvestmentActivity[], platformId: strin
         cash += a.amount;
         break;
       case 'dividend':
-        if (!a.accountId) cash += a.amount;
+        if (!a.accountId || a.accountId === platformAccountId) cash += a.amount;
         break;
       case 'adjustment':
         cash += a.direction === 'out' ? -a.amount : a.amount;
@@ -511,7 +512,7 @@ export function summarizePlatforms(data: InvestmentData, today: ISODate): Platfo
         all: zeroFigures(),
         month: zeroFigures(),
         year: zeroFigures(),
-        cash: platformCash(acts, platform.id),
+        cash: platformCash(acts, platform.id, platform.accountId),
         last: null,
         byType: new Map(),
       };
