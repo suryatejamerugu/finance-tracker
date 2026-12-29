@@ -274,11 +274,14 @@ eq('monthlyTotals: a currency with no accounts has an all-zero history, not borr
   sel.monthlyTotals(expenses, accounts, '2026-09', 2, 'INR', 'USD'), [0, 0]);
 {
   const statuses = sel.buildAccountStatuses(accounts, expenses, incomes, transfers);
-  eq('balanceSheet: positive balances are assets', sel.balanceSheet(statuses, 'USD'), { assets: 403156, debt: 0 });
+  eq('balanceSheet: positive balances are assets', sel.balanceSheet(statuses, 'USD'), { assets: 403156, debt: 0, loans: 0, cards: 0 });
   const card = { ...acct('cc','Card',0,2), type: 'credit_card', creditLimit: 100000, statementDay: null, paymentDueDay: null };
   const withCard = sel.buildAccountStatuses([...accounts, card], [...expenses, exp('e9','2026-09-05',12000,'c2','cc')], incomes, transfers);
-  eq('balanceSheet: a card that is owed counts as debt, never subtracted from assets', sel.balanceSheet(withCard, 'USD'), { assets: 403156, debt: 12000 });
-  eq('balanceSheet: other currencies are excluded', sel.balanceSheet(withCard, 'INR'), { assets: 0, debt: 0 });
+  eq('balanceSheet: a card that is owed counts as debt, never subtracted from assets', sel.balanceSheet(withCard, 'USD'), { assets: 403156, debt: 12000, loans: 0, cards: 12000 });
+  eq('balanceSheet: other currencies are excluded', sel.balanceSheet(withCard, 'INR'), { assets: 0, debt: 0, loans: 0, cards: 0 });
+  const loan = { ...acct('ln','Loan',-500000,3), type: 'loan' };
+  const withLoan = sel.buildAccountStatuses([...accounts, card, loan], [...expenses, exp('e9','2026-09-05',12000,'c2','cc')], incomes, transfers);
+  eq('balanceSheet: a loan is debt once, kept apart from card debt', sel.balanceSheet(withLoan, 'USD'), { assets: 403156, debt: 512000, loans: 500000, cards: 12000 });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

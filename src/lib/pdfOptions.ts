@@ -2,7 +2,7 @@
 
 export type PdfTheme = 'midnight' | 'pearl' | 'emerald' | 'print';
 export type PdfPaper = 'a4' | 'letter';
-export type PdfSection = 'summary' | 'charts' | 'budgets' | 'statement' | 'review';
+export type PdfSection = 'summary' | 'charts' | 'budgets' | 'loans' | 'statement' | 'review';
 
 export const PDF_THEMES: Array<{ value: PdfTheme; label: string }> = [
   { value: 'midnight', label: 'Midnight Aurora' },
@@ -15,6 +15,7 @@ export const PDF_SECTIONS: Array<{ value: PdfSection; label: string }> = [
   { value: 'summary', label: 'Summary' },
   { value: 'charts', label: 'Charts' },
   { value: 'budgets', label: 'Budgets' },
+  { value: 'loans', label: 'Loans and repayments' },
   { value: 'statement', label: 'Transaction statement' },
   { value: 'review', label: 'Items to review' },
 ];

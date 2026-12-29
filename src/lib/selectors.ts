@@ -467,15 +467,26 @@ export function monthlyTotals<T extends { date: string; amount: Cents; deleted: 
  * overdrawn account) are debt. Purely a regrouping of the existing Balance
  * formula — no account is reinterpreted.
  */
-export function balanceSheet(statuses: AccountStatus[], currency: string): { assets: Cents; debt: Cents } {
+/**
+ * Assets and debt in one currency. Each loan is its wallet account, so a
+ * loan is counted here once; `loans` and `cards` split the debt so card
+ * balances stay distinguishable from loans.
+ */
+export function balanceSheet(statuses: AccountStatus[], currency: string): { assets: Cents; debt: Cents; loans: Cents; cards: Cents } {
   let assets = 0;
   let debt = 0;
+  let loans = 0;
+  let cards = 0;
   for (const s of statuses) {
     if (s.account.deleted || s.account.currency !== currency) continue;
     if (s.balance >= 0) assets += s.balance;
-    else debt += -s.balance;
+    else {
+      debt += -s.balance;
+      if (s.account.type === 'loan') loans += -s.balance;
+      else if (s.account.type === 'credit_card') cards += -s.balance;
+    }
   }
-  return { assets, debt };
+  return { assets, debt, loans, cards };
 }
 
 /* --------------------------------- Charts --------------------------------- */

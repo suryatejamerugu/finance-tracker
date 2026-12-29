@@ -7,6 +7,7 @@ import {
   BookOpen,
   CalendarClock,
   ClipboardCheck,
+  HandCoins,
   CreditCard,
   History,
   Landmark,
@@ -54,6 +55,7 @@ const NAVIGATION: Item[] = [
   { id: 'nav-activity', label: 'Activity', keywords: 'transactions recent', icon: ArrowLeftRight, run: go({ type: 'section', id: 'activity' }) },
   { id: 'nav-budget', label: 'Budget', keywords: 'categories limits', icon: PieChart, run: go({ type: 'section', id: 'budget' }) },
   { id: 'nav-wallet', label: 'Wallet', keywords: 'accounts cards balances', icon: Wallet, run: go({ type: 'section', id: 'wallet' }) },
+  { id: 'nav-loans', label: 'Loans', keywords: 'debt mortgage student emi repayments', icon: HandCoins, run: go({ type: 'loan', action: 'all' }) },
   { id: 'nav-goals', label: 'Savings goals', keywords: 'targets', icon: Target, run: go({ type: 'section', id: 'goals' }) },
   { id: 'nav-bills', label: 'Upcoming', keywords: 'bills recurring cash flow', icon: CalendarClock, run: go({ type: 'section', id: 'bills' }) },
   { id: 'nav-history', label: 'Full history', keywords: 'ledger all transactions search export pdf csv', icon: History, run: go({ type: 'history' }) },
@@ -67,6 +69,8 @@ const CREATE: Item[] = [
   { id: 'new-income', label: 'New income', keywords: 'add salary paycheck', icon: ArrowDownLeft, run: go({ type: 'add', kind: 'income' }) },
   { id: 'new-transfer', label: 'New transfer', keywords: 'move money', icon: ArrowLeftRight, run: go({ type: 'add', kind: 'transfer' }) },
   { id: 'new-card-payment', label: 'Pay a credit card', keywords: 'card payment bill', icon: CreditCard, run: go({ type: 'add', kind: 'transfer' }) },
+  { id: 'new-loan', label: 'New loan', keywords: 'add debt mortgage student emi', icon: HandCoins, run: go({ type: 'loan', action: 'new' }) },
+  { id: 'loan-payment', label: 'Log a loan payment', keywords: 'emi repayment installment', icon: HandCoins, run: go({ type: 'loan', action: 'pay' }) },
   { id: 'new-goal', label: 'New savings goal', keywords: 'add target', icon: Target, run: go({ type: 'new-goal' }) },
   { id: 'new-recurring', label: 'New recurring entry', keywords: 'add bill subscription repeating', icon: Repeat, run: go({ type: 'new-recurring' }) },
   { id: 'new-account', label: 'New account', keywords: 'add bank card wallet', icon: Landmark, run: go({ type: 'add', kind: 'account' }) },
@@ -100,7 +104,7 @@ export function CommandPalette({ hideBalances, onClose }: { hideBalances: boolea
   const listRef = useRef<HTMLDivElement>(null);
 
   const data = useLiveQuery(async () => {
-    const [accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, savingsGoals, settings] = await Promise.all([
+    const [accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, savingsGoals, loans, settings] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.incomeCategories.toArray(),
@@ -109,9 +113,10 @@ export function CommandPalette({ hideBalances, onClose }: { hideBalances: boolea
       db.transfers.toArray(),
       db.recurringEntries.toArray(),
       db.savingsGoals.toArray(),
+      db.loans.toArray(),
       db.settings.get('settings'),
     ]);
-    return { accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, savingsGoals, settings: settings ?? DEFAULT_SETTINGS };
+    return { accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, savingsGoals, loans, settings: settings ?? DEFAULT_SETTINGS };
   }, []);
 
   const groups: Group[] = useMemo(() => {
@@ -127,9 +132,12 @@ export function CommandPalette({ hideBalances, onClose }: { hideBalances: boolea
 
     // Card payments get a one-step action per card.
     const cards = data.accounts.filter((a) => !a.deleted && a.type === 'credit_card' && words.length > 0 && words.every((w) => norm(`pay ${a.name} card payment`).includes(w)));
+    const loanByAccount = new Map(data.loans.filter((l) => !l.deleted).map((l) => [l.accountId, l]));
+    const payableLoans = data.accounts.filter((a) => !a.deleted && loanByAccount.has(a.id) && words.length > 0 && words.every((w) => norm(`pay ${a.name} loan payment emi`).includes(w)));
     const create = [
       ...CREATE.filter(matchItem),
       ...cards.map((a) => ({ id: `pay-${a.id}`, label: `Pay ${a.name}`, detail: 'Card payment', icon: CreditCard, color: a.color, run: go({ type: 'add', kind: 'transfer', toAccountId: a.id }) })),
+      ...payableLoans.map((a) => ({ id: `payloan-${a.id}`, label: `Pay ${a.name}`, detail: 'Loan payment', icon: HandCoins, color: a.color, run: go({ type: 'loan', action: 'pay', loanId: loanByAccount.get(a.id)!.id }) })),
     ];
 
     const toItem = (h: SearchHit): Item => {
@@ -143,7 +151,9 @@ export function CommandPalette({ hideBalances, onClose }: { hideBalances: boolea
             right: money(h),
             run: go({ type: 'edit', table: h.table!, id: h.id }),
           };
-        case 'account':
+        case 'account': {
+          const loan = loanByAccount.get(h.id);
+          if (loan) return { ...base, detail: `${h.detail} · loan details`, run: go({ type: 'loan', action: 'open', loanId: loan.id }) };
           return {
             ...base,
             icon: h.icon ? iconFor(h.icon) : h.accountType === 'credit_card' ? CreditCard : Landmark,
@@ -151,6 +161,7 @@ export function CommandPalette({ hideBalances, onClose }: { hideBalances: boolea
             run: h.accountType === 'credit_card' ? go({ type: 'add', kind: 'transfer', toAccountId: h.id }) : go({ type: 'section', id: 'wallet' }),
             right: h.accountType === 'credit_card' ? 'Pay' : undefined,
           };
+        }
         case 'category':
         case 'source':
           return { ...base, detail: `${h.detail} · show its transactions`, run: go({ type: 'history', query: h.title }) };

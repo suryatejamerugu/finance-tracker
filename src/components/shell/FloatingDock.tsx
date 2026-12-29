@@ -6,6 +6,7 @@ import {
   BookOpen,
   CalendarClock,
   Database,
+  HandCoins,
   History,
   Landmark,
   LayoutDashboard,
@@ -34,6 +35,7 @@ const SECTIONS: Array<{ key: SectionId; label: string; icon: LucideIcon }> = [
   { key: 'activity', label: 'Activity', icon: ArrowLeftRight },
   { key: 'budget', label: 'Budget', icon: PieChart },
   { key: 'wallet', label: 'Wallet', icon: WalletCards },
+  { key: 'loans', label: 'Loans', icon: HandCoins },
   { key: 'goals', label: 'Goals', icon: Target },
   { key: 'bills', label: 'Upcoming', icon: CalendarClock },
 ];
@@ -218,6 +220,7 @@ export function FloatingDock({ onOpenAppearance, onOpenData }: { onOpenAppearanc
                 {(
                   [
                     { label: 'Budget', icon: PieChart, run: () => go('budget') },
+                    { label: 'Loans', icon: HandCoins, run: () => go('loans') },
                     { label: 'Goals', icon: Target, run: () => go('goals') },
                     { label: 'Upcoming', icon: CalendarClock, run: () => go('bills') },
                     { label: 'Reports', icon: BarChart3, run: () => go('reports') },

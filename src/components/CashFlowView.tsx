@@ -27,6 +27,7 @@ export function CashFlowView({
   settings,
   hideBalances,
   onChanged,
+  loanIdForEntry,
 }: {
   days: number;
   entries: RecurringEntry[];
@@ -38,6 +39,7 @@ export function CashFlowView({
   settings: Settings;
   hideBalances?: boolean;
   onChanged: () => void;
+  loanIdForEntry?: Map<string, string>;
 }) {
   const today = todayISO();
   const { locale } = settings;
@@ -174,7 +176,21 @@ export function CashFlowView({
                     Pay card
                   </button>
                 )}
-                {e.entry && e.state === 'open' && (
+                {e.entry && e.state === 'open' && loanIdForEntry?.has(e.entry.id) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => dispatchCommand({ type: 'loan', action: 'pay', loanId: loanIdForEntry.get(e.entry!.id), dueDate: e.dueDate })}
+                      className="btn-glass press inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px]"
+                    >
+                      <Check size={12} aria-hidden="true" /> Log payment
+                    </button>
+                    <button type="button" disabled={busy === e.key} onClick={() => void act(e, () => setOccurrenceSkipped(e.entry!.id, e.dueDate, true))} className="btn-glass press inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px]">
+                      <SkipForward size={12} aria-hidden="true" /> Skip
+                    </button>
+                  </>
+                )}
+                {e.entry && e.state === 'open' && !loanIdForEntry?.has(e.entry.id) && (
                   <>
                     <button
                       type="button"

@@ -5,6 +5,7 @@ import { MARK } from '../brand/mark';
 import { CATEGORY_KIND_LABELS } from './accounting';
 import { formatMoney } from './money';
 import type { ReportModel, StatementRow } from './pdfReport';
+import type { LoanLedgerRow, LoanSummary } from './loans';
 import type { PdfPaper, PdfSection, PdfTheme } from './pdfOptions';
 
 /**
@@ -454,6 +455,35 @@ export function renderReportPdf(model: ReportModel, opts: PdfRenderOptions, font
   }
 
   /* ------------------------------- Statement ----------------------------- */
+  if (sections.has('loans') && model.loans.length) {
+    heading('Loans and repayments', 40);
+    para('Recorded figures for this period. Principal repaid reduces what you owe and is not spending; only interest and fees count as spending. Payments made by someone else reduce the loan but are not your spending.');
+    autoTable(doc, {
+      ...tableBase,
+      startY: y,
+      head: [['Loan', 'Rate', 'Paid', 'Principal', 'Interest + fees', 'Owed at end', 'Next due']],
+      body: model.loans.map((l) => [
+        t(`${l.name}${l.lender ? `\n${l.lender}` : ''}${l.status !== 'Active' ? ` · ${l.status}` : ''}`),
+        l.rate != null ? `${l.rate}%` : '',
+        moneyAbs(l.paid),
+        l.unsplit ? `${moneyAbs(l.principal)} + ${moneyAbs(l.unsplit)} unsplit` : moneyAbs(l.principal),
+        moneyAbs(l.interest + l.fees),
+        moneyAbs(Math.max(0, l.owed)),
+        l.nextDue ? `${day(l.nextDue)}${l.nextAmount != null ? `\n${moneyAbs(l.nextAmount)}` : ''}` : '',
+      ]),
+      columnStyles: { 1: { halign: 'right', cellWidth: 14 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { cellWidth: 26 } },
+      didParseCell: (d) => {
+        if (d.section === 'head' && d.column.index >= 1 && d.column.index <= 5) d.cell.styles.halign = 'right';
+      },
+    });
+    y = (doc.lastAutoTable?.finalY ?? y) + 4;
+    const others = model.loans.reduce((n, l) => n + l.paidByOthers, 0);
+    const disbursed = model.loans.reduce((n, l) => n + l.disbursed, 0);
+    if (others) para(`Paid by others in this period: ${moneyAbs(others)}.`);
+    if (disbursed) para(`Disbursed in this period: ${moneyAbs(disbursed)}. Disbursements add to what you owe and are not income.`);
+    y += 6;
+  }
+
   if (sections.has('statement')) {
     heading('Transaction statement', 40);
     para(`+ money in or a credit.   ${MINUS} money out or a charge.   No sign: a move between your own accounts.`, 8, MUTED);
@@ -590,6 +620,152 @@ function clip(doc: jsPDF, s: string, width: number): string {
   let out = s;
   while (out.length > 1 && doc.getTextWidth(`${out}…`) > width) out = out.slice(0, -1);
   return `${out.trimEnd()}…`;
+}
+
+/* ---------------------------- Loan statement ---------------------------- */
+
+export interface LoanStatementOptions {
+  theme: PdfTheme;
+  paper: PdfPaper;
+  locale: string;
+  redact: boolean;
+  generatedAt?: Date;
+}
+
+/**
+ * A one-loan statement in the same visual language as the report: the
+ * recorded position first, then every payment, disbursement and charge with
+ * its principal / interest / fee split and the principal owed after it.
+ * Estimates (payoff date) are labeled as such.
+ */
+export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatementOptions, fonts: PdfFonts | null, describeSource: (r: LoanLedgerRow) => string): jsPDF {
+  const P = PALETTES[opts.theme];
+  const doc = new jsPDF({ unit: 'mm', format: opts.paper, compress: true }) as Doc;
+  const FONT = fonts ? 'Inter' : 'helvetica';
+  if (fonts) {
+    doc.addFileToVFS('Inter-Regular.ttf', fonts.regular);
+    doc.addFont('Inter-Regular.ttf', 'Inter', 'normal');
+    doc.addFileToVFS('Inter-SemiBold.ttf', fonts.semibold);
+    doc.addFont('Inter-SemiBold.ttf', 'Inter', 'bold');
+  }
+  const t = (s: string) => (fonts ? s : ASCII_FALLBACK.reduce((acc, [re, r]) => acc.replace(re, r), s));
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const M = 16;
+  const TOP = 24;
+  const CW = W - 2 * M;
+  const { currency } = summary;
+  const { locale } = opts;
+  const money = (c: Cents | null | undefined) => (c == null ? '' : opts.redact ? HIDDEN : t(formatMoney(c, { currency, locale })));
+  const dateFmt = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const day = (iso: ISODate | null | undefined) => (iso ? dateFmt.format(new Date(`${iso}T00:00:00Z`)) : '');
+  const font = (style: 'normal' | 'bold', size: number, color: RGB = INK) => {
+    doc.setFont(FONT, style);
+    doc.setFontSize(size);
+    doc.setTextColor(...color);
+  };
+  const text = (s: string, x: number, y: number, o?: Parameters<jsPDF['text']>[3]) => doc.text(t(s), x, y, o);
+  const opacity = (o: number) => doc.setGState(new (doc as unknown as { GState: new (p: { opacity: number }) => unknown }).GState({ opacity: o }) as never);
+  const generated = (opts.generatedAt ?? new Date()).toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric' });
+
+  const BAND = 40;
+  if (P.band) {
+    doc.setFillColor(...P.band);
+    doc.rect(0, 0, W, BAND, 'F');
+  } else {
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.4);
+    doc.line(M, BAND, W - M, BAND);
+  }
+  drawMark(doc, M, 10, 17, P, opacity);
+  font('bold', 9.5, P.bandMuted);
+  text('Finance Tracker · Loan statement', M + 22, 15);
+  font('bold', 19, P.bandInk);
+  text(clip(doc, t(summary.account.name), CW - 70), M + 22, 24.5);
+  font('normal', 10, P.bandInk);
+  text([summary.loan.lender, currency, summary.loan.accountRef].filter(Boolean).join(' · '), M + 22, 31);
+  font('normal', 8, P.bandMuted);
+  text(`Generated ${generated}`, W - M, 15, { align: 'right' });
+  let y = BAND + 9;
+
+  const s = summary;
+  const tiles: Array<[string, string, string]> = [
+    [s.unconfirmed.count ? 'Principal owed (unconfirmed)' : 'Principal owed', money(Math.max(0, s.outstanding)), s.totalOwed.includesAccrued ? `Known total ${money(s.totalOwed.amount)}` : 'Recorded'],
+    ['Paid since tracking', money(s.tracked.paid), `${s.tracked.payments} payments`],
+    ['Principal paid', money(s.tracked.principal), s.unconfirmed.count ? `${s.unconfirmed.count} without a split` : 'Recorded'],
+    ['Interest and fees paid', money(s.tracked.interest + s.tracked.fees), 'Recorded'],
+    ['Rate now', s.rate != null ? `${s.rate}% ${s.loan.rateType}` : 'Not set', s.loan.benchmark || ''],
+    ['Estimated payoff', s.payoff?.payoffDate ? day(s.payoff.payoffDate) : '—', 'Estimate, not a lender figure'],
+  ];
+  const gap = 4;
+  const tw = (CW - 2 * gap) / 3;
+  const th = 21;
+  tiles.forEach(([label, value, sub], i) => {
+    const x = M + (i % 3) * (tw + gap);
+    const ty = y + Math.floor(i / 3) * (th + gap);
+    doc.setFillColor(...P.tile);
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, ty, tw, th, 2, 2, 'FD');
+    font('normal', 7.5, MUTED);
+    text(label, x + 4, ty + 6);
+    font('bold', 13, INK);
+    text(clip(doc, t(value), tw - 8), x + 4, ty + 13);
+    font('normal', 6.8, FAINT);
+    text(clip(doc, t(sub), tw - 8), x + 4, ty + 18);
+  });
+  y += 2 * (th + gap) + 4;
+
+  const notes: string[] = [];
+  if (s.account.openingDate) notes.push(`Tracking started from the balance on ${day(s.account.openingDate)}; entries on or before that date are already in the opening balance.`);
+  if (s.tracked.paidByOthers) notes.push(`Paid by others: ${money(s.tracked.paidByOthers)}.`);
+  if (opts.redact) notes.push('Amounts are hidden in this statement.');
+  font('normal', 8.5, MUTED);
+  for (const n of notes) {
+    const lines = doc.splitTextToSize(t(n), CW) as string[];
+    doc.text(lines, M, y);
+    y += lines.length * 3.6 + 1.6;
+  }
+  y += 2;
+
+  const status = (r: LoanLedgerRow) => (r.beforeOpening ? 'In opening balance' : r.reversed ? 'Reversed' : r.kind === 'payment' && !r.splitKnown ? 'Needs split' : '');
+  const kind = (r: LoanLedgerRow) => (r.kind === 'payment' ? 'Payment' : r.kind === 'disbursement' ? 'Disbursement' : r.kind === 'charge' ? 'Added to balance' : 'Adjustment');
+  autoTable(doc, {
+    margin: { top: TOP, bottom: 18, left: M, right: M },
+    styles: { font: FONT, fontSize: 7.6, textColor: INK, lineColor: RULE, lineWidth: 0.1, cellPadding: 1.5, overflow: 'linebreak' as const },
+    headStyles: { font: FONT, fontStyle: 'bold' as const, fillColor: P.headFill, textColor: P.headInk },
+    alternateRowStyles: P.zebra ? { fillColor: P.zebra } : {},
+    showHead: 'everyPage' as const,
+    rowPageBreak: 'avoid' as const,
+    startY: y,
+    head: [['Date', 'Entry', 'Total', 'Principal', 'Interest', 'Fees', 'Principal after', 'Notes']],
+    body: s.ledger.map((r) => [
+      day(r.date),
+      t(`${kind(r)}${r.dueDate ? ` (due ${day(r.dueDate)})` : ''}\n${describeSource(r)}`),
+      money(r.amount),
+      r.kind === 'payment' ? (r.splitKnown ? money(r.principal) : '?') : '',
+      r.kind === 'payment' ? (r.interest != null ? money(r.interest) : '?') : '',
+      r.kind === 'payment' ? (r.fees != null ? money(r.fees) : '?') : '',
+      money(r.balanceAfter),
+      t([status(r), r.reference, r.note].filter(Boolean).join(' · ')),
+    ]),
+    columnStyles: { 0: { cellWidth: 20 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { cellWidth: 34 } },
+    didParseCell: (d) => {
+      if (d.section === 'head' && d.column.index >= 2 && d.column.index <= 6) d.cell.styles.halign = 'right';
+    },
+  });
+
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.2);
+    doc.line(M, H - 12, W - M, H - 12);
+    font('normal', 7.5, FAINT);
+    text(`Finance Tracker · ${summary.account.name} · ${currency}`, M, H - 7.5);
+    text(`Page ${i} of ${pages}`, W - M, H - 7.5, { align: 'right' });
+  }
+  return doc;
 }
 
 export function reportFileName(model: ReportModel): string {

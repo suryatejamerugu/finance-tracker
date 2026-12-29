@@ -4,7 +4,9 @@ import { Link } from '../components/Link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
 import { availableCurrencies, incomeRows, live, REPORT_RANGES, spendingRows, trendBuckets, type ReportRange } from '../lib/selectors';
-import { buildMovements } from '../lib/accounting';
+import { accountBalances, buildMovements } from '../lib/accounting';
+import { summarizeLoans } from '../lib/loans';
+import { LoanReport } from '../components/loans/LoanReport';
 import { formatMoney, shortDate, shortMonthLabel, todayISO } from '../lib/money';
 import { SpendingTrend } from '../components/SpendingTrend';
 import { IncomeTrend } from '../components/IncomeTrend';
@@ -32,16 +34,19 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
   }
 
   const data = useLiveQuery(async () => {
-    const [accounts, categories, incomeCategories, expenses, incomes, transfers, settings] = await Promise.all([
+    const [accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, loans, loanEvents, settings] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.incomeCategories.toArray(),
       db.expenses.toArray(),
       db.incomes.toArray(),
       db.transfers.toArray(),
+      db.recurringEntries.toArray(),
+      db.loans.toArray(),
+      db.loanEvents.toArray(),
       db.settings.get('settings'),
     ]);
-    return { accounts, categories, incomeCategories, expenses, incomes, transfers, settings: settings ?? DEFAULT_SETTINGS };
+    return { accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, loans, loanEvents, settings: settings ?? DEFAULT_SETTINGS };
   }, []);
 
   if (!data) {
@@ -78,6 +83,8 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
   const totalIncome = Math.round(flow.reduce((t, r) => t + r.Income, 0) * 100);
   const tickFormatter = (v: string) => (spend.granularity === 'day' ? shortDate(v, locale) : shortMonthLabel(v, locale));
   const rangeLabel = REPORT_RANGES.find((r) => r.key === range)?.label ?? range;
+  const loanSummaries = summarizeLoans(data, today);
+  const loanMonths = range === '6m' ? 6 : range === 'year' ? Number(today.slice(5, 7)) : 12;
 
   return (
     <div className="mx-auto max-w-[1100px] px-4 pb-6 pt-4 sm:px-6">
@@ -157,6 +164,19 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
           settings={settings}
           onChanged={onChanged}
           hideBalances={hideBalances}
+        />
+      </div>
+
+      <div className="intro-rise" style={{ ['--i' as string]: 4 }}>
+        <LoanReport
+          summaries={loanSummaries}
+          accounts={data.accounts}
+          balances={accountBalances(data.accounts, movements)}
+          currency={currency}
+          months={loanMonths}
+          today={today}
+          locale={locale}
+          hidden={hideBalances}
         />
       </div>
     </div>

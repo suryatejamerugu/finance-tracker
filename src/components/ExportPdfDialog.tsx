@@ -55,16 +55,19 @@ export function ExportPdfDialog({
   onClose: () => void;
 }) {
   const data = useLiveQuery(async () => {
-    const [accounts, categories, incomeCategories, expenses, incomes, transfers, settings] = await Promise.all([
+    const [accounts, categories, incomeCategories, expenses, incomes, transfers, loans, loanEvents, recurringEntries, settings] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.incomeCategories.toArray(),
       db.expenses.toArray(),
       db.incomes.toArray(),
       db.transfers.toArray(),
+      db.loans.toArray(),
+      db.loanEvents.toArray(),
+      db.recurringEntries.toArray(),
       db.settings.get('settings'),
     ]);
-    return { accounts, categories, incomeCategories, expenses, incomes, transfers, settings: settings ?? DEFAULT_SETTINGS };
+    return { accounts, categories, incomeCategories, expenses, incomes, transfers, loans, loanEvents, recurringEntries, settings: settings ?? DEFAULT_SETTINGS };
   });
   const today = todayISO();
   const settings = data?.settings ?? DEFAULT_SETTINGS;
@@ -267,7 +270,7 @@ export function ExportPdfDialog({
             <fieldset>
               <legend className={label}>Include</legend>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {PDF_SECTIONS.map((s) => (
+                {PDF_SECTIONS.filter((s) => s.value !== 'loans' || (data?.loans ?? []).some((l) => !l.deleted)).map((s) => (
                   <label key={s.value} className="flex items-center gap-2 text-[13px] text-ink">
                     <input type="checkbox" checked={sections.has(s.value)} onChange={() => toggleSection(s.value)} />
                     {s.label}

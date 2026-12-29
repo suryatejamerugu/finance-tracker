@@ -1,7 +1,8 @@
-import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, ISOMonth, Transfer } from '../types';
+import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, ISOMonth, Loan, LoanEvent, RecurringEntry, Transfer } from '../types';
 import { buildMovements, canonicalAliases, MOVEMENT_LABELS, totalsOf, type Movement, type MovementKind, type Totals } from './accounting';
 import { reviewFlags, type ReviewItem } from './review';
 import { lastDayOf } from './recurrence';
+import { LOAN_STATUS_LABELS, summarizeLoans } from './loans';
 
 /**
  * Everything a PDF report shows, computed before any drawing happens so the
@@ -18,6 +19,30 @@ export interface ReportInput {
   expenses: Expense[];
   incomes: Income[];
   transfers: Transfer[];
+  /** Optional: loans for the "Loans and repayments" section. */
+  loans?: Loan[];
+  loanEvents?: LoanEvent[];
+  recurringEntries?: RecurringEntry[];
+}
+
+/** One loan in the report's currency: recorded figures for the period, plus what is owed at its end. */
+export interface ReportLoanRow {
+  name: string;
+  lender: string;
+  status: string;
+  rate: number | null;
+  /** Principal owed at the end of the period (recorded). */
+  owed: Cents;
+  paid: Cents;
+  principal: Cents;
+  interest: Cents;
+  fees: Cents;
+  /** Paid in the period with no principal / interest split recorded. */
+  unsplit: Cents;
+  paidByOthers: Cents;
+  disbursed: Cents;
+  nextDue: ISODate | null;
+  nextAmount: Cents | null;
 }
 
 export interface ReportPeriod {
@@ -76,6 +101,8 @@ export interface ReportModel {
   otherCurrencies: string[];
   /** Set when the statement was limited to rows the user had filtered. */
   filtered: boolean;
+  /** Loans in this currency (empty when there are none or none were given). */
+  loans: ReportLoanRow[];
 }
 
 export const UNCATEGORIZED = 'Uncategorized';
@@ -225,7 +252,52 @@ export function buildReport(
     review,
     otherCurrencies,
     filtered: !!opts.onlyKeys,
+    loans: reportLoans(input, period, currency, today),
   };
+}
+
+function reportLoans(input: ReportInput, period: ReportPeriod, currency: string, today: ISODate): ReportLoanRow[] {
+  if (!input.loans?.length) return [];
+  const summaries = summarizeLoans(
+    { accounts: input.accounts, expenses: input.expenses, incomes: input.incomes, transfers: input.transfers, loans: input.loans, loanEvents: input.loanEvents ?? [], recurringEntries: input.recurringEntries ?? [] },
+    today,
+  );
+  return summaries
+    .filter((s) => s.currency === currency)
+    .map((s) => {
+      const row: ReportLoanRow = {
+        name: s.account.name,
+        lender: s.loan.lender,
+        status: LOAN_STATUS_LABELS[s.loan.status],
+        rate: s.rate,
+        owed: -s.account.initialAmount,
+        paid: 0,
+        principal: 0,
+        interest: 0,
+        fees: 0,
+        unsplit: 0,
+        paidByOthers: 0,
+        disbursed: 0,
+        nextDue: s.next?.effectiveDate ?? null,
+        nextAmount: s.next?.amount ?? null,
+      };
+      for (const r of s.ledger) {
+        if (!r.beforeOpening && !r.reversed && r.date <= period.to && r.balanceAfter != null) row.owed = r.balanceAfter;
+        if (r.reversed || r.beforeOpening || r.date < period.from || r.date > period.to) continue;
+        if (r.kind === 'payment') {
+          row.paid += r.amount;
+          if (r.source === 'third_party') row.paidByOthers += r.amount;
+          if (!r.splitKnown) row.unsplit += r.amount;
+          else {
+            row.principal += r.principal ?? 0;
+            row.interest += r.interest ?? 0;
+            row.fees += r.fees ?? 0;
+          }
+        } else if (r.kind === 'disbursement') row.disbursed += r.amount;
+      }
+      return row;
+    })
+    .filter((r) => r.owed !== 0 || r.paid > 0 || r.disbursed > 0);
 }
 
 /* ------------------------------ Periods ------------------------------ */

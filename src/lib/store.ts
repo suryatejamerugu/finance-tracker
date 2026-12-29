@@ -724,7 +724,16 @@ export async function logRecurringEntry(
   } else if (entry.type === 'income') {
     await addIncome({ ...common, accountId: entry.accountId, sourceId: entry.categoryId });
   } else {
-    await addTransfer({ ...common, fromAccountId: entry.accountId, toAccountId: entry.toAccountId ?? null, kind: entry.transferKind ?? null });
+    // A loan's schedule: the payment counts toward the loan's budget category. The split is left
+    // unknown (flagged on the loan) unless logged from the loan's own payment form.
+    const loan = await db.loans.filter((l) => !l.deleted && l.recurringId === entry.id).first();
+    await addTransfer({
+      ...common,
+      fromAccountId: entry.accountId,
+      toAccountId: entry.toAccountId ?? null,
+      kind: entry.transferKind ?? (loan ? 'loan_repayment' : null),
+      ...(loan?.categoryId ? { categoryId: loan.categoryId } : {}),
+    });
   }
   return 'logged';
 }

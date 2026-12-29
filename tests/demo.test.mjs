@@ -12,7 +12,7 @@ const { eq, done } = harness();
 
 const today = '2026-12-22';
 const snap = demo.buildDemoSnapshot(today);
-const all = [...snap.accounts, ...snap.categories, ...snap.incomeCategories, ...snap.expenses, ...snap.incomes, ...snap.transfers, ...snap.savingsGoals, ...snap.recurringEntries];
+const all = [...snap.accounts, ...snap.categories, ...snap.incomeCategories, ...snap.expenses, ...snap.incomes, ...snap.transfers, ...snap.savingsGoals, ...snap.recurringEntries, ...snap.loans, ...snap.loanEvents];
 eq('every demo row id starts with demo-', all.every((r) => r.id.startsWith('demo-')), true);
 eq('ids are unique', new Set(all.map((r) => r.id)).size, all.length);
 eq('deterministic for a date', JSON.stringify(demo.buildDemoSnapshot(today)) === JSON.stringify(snap), true);
@@ -41,6 +41,18 @@ const open = rec.openOccurrences(snap.recurringEntries, [...snap.expenses, ...sn
 eq('already-logged demo occurrences are not offered again', open.some((o) => o.entry.id === 'demo-rec-rent' && o.dueDate === '2026-12-01'), false);
 eq('upcoming rent next month is offered', open.some((o) => o.entry.id === 'demo-rec-rent' && o.dueDate === '2027-01-01'), true);
 eq('yearly insurance is scheduled next month', open.some((o) => o.entry.id === 'demo-rec-insurance' && o.dueDate === '2027-01-09'), true);
+
+// Loans: fixed USD student loan, floating INR education loan, a mortgage.
+const L = load(resolve(here, '../src/lib/loans.ts'));
+const sums = L.summarizeLoans(snap, today);
+eq('three demo loans', sums.map((x) => [x.loan.loanType, x.currency, x.loan.rateType]), [['student', 'USD', 'fixed'], ['education', 'INR', 'floating'], ['mortgage', 'USD', 'fixed']]);
+eq('loan ledgers end at the wallet balances', sums.every((x) => -bal.get(x.account.id) === x.outstanding), true);
+eq('has a third-party payment and a cross-currency payment', [snap.transfers.some((t) => t.funding === 'third_party' && !t.fromAccountId), snap.transfers.some((t) => t.toAmount && t.toAccountId === 'demo-acct-edu')], [true, true]);
+eq('education loan rate history 12.4% then 12%', sums[1].rates.map((r) => r.rate), [12.4, 12]);
+eq('every loan has an upcoming payment and nothing overdue', sums.every((x) => x.next && x.overdue.length === 0), true);
+eq('demo loan splits are all recorded', sums.every((x) => x.unconfirmed.count === 0), true);
+eq('an older payment is offered as a match inside the opening balance', L.suggestMatches(sums[0], snap, 'USD').map((m) => [m.name, m.beforeOpening]), [['Brightpath student loan payment', true]]);
+eq('loan payments never count as income', acc.totalsOf(mv.filter((m) => m.kind === 'loan_repayment')).income, 0);
 
 eq('demo and real databases have different names', mode.DEMO_DB_NAME !== mode.REAL_DB_NAME, true);
 eq('outside a browser demo mode is off', mode.IS_DEMO, false);

@@ -30,6 +30,7 @@ import { DemoDataBanner } from '../components/DemoDataBanner';
 import { OverviewHeader } from '../components/overview/OverviewHeader';
 import { AlertChip, BudgetTile, MetricTile, NetFlowHero, type Fmt } from '../components/overview/MetricTiles';
 import { FinancialOrbit, type OrbitDatum } from '../components/orbit/FinancialOrbit';
+import { LoansHub, type LoanRequest } from '../components/loans/LoansHub';
 import type { PageProps } from './registry';
 
 const HISTORY_MONTHS = 6;
@@ -77,6 +78,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const [goalRequest, setGoalRequest] = useState(0);
   const [recurringRequest, setRecurringRequest] = useState(0);
   const [reconcileRequest, setReconcileRequest] = useState<{ accountId: string | null; n: number } | null>(null);
+  const [loanRequest, setLoanRequest] = useState<{ req: LoanRequest; n: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [dismissedOverspent, setDismissedOverspent] = useState<string | null>(null);
@@ -103,6 +105,11 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
     } else if (cmd.type === 'reconcile') {
       scrollToSection('wallet');
       setReconcileRequest({ accountId: cmd.accountId ?? null, n: Date.now() });
+    } else if (cmd.type === 'loan') {
+      if (cmd.action === 'new' || cmd.action === 'all') scrollToSection('loans');
+      const req: LoanRequest =
+        cmd.action === 'open' && cmd.loanId ? { type: 'open', loanId: cmd.loanId } : cmd.action === 'pay' ? { type: 'pay', loanId: cmd.loanId, dueDate: cmd.dueDate } : cmd.action === 'all' ? { type: 'all' } : { type: 'new' };
+      setLoanRequest({ req, n: Date.now() });
     } else if (cmd.type === 'section') scrollToSection(cmd.id);
   });
 
@@ -121,6 +128,8 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       transfers,
       savingsGoals,
       recurringEntries,
+      loans,
+      loanEvents,
       settings,
     ] = await Promise.all([
       db.accounts.toArray(),
@@ -131,6 +140,8 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       db.transfers.toArray(),
       db.savingsGoals.toArray(),
       db.recurringEntries.toArray(),
+      db.loans.toArray(),
+      db.loanEvents.toArray(),
       db.settings.get('settings'),
     ]);
     return {
@@ -142,6 +153,8 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       transfers,
       savingsGoals,
       recurringEntries,
+      loans,
+      loanEvents,
       settings: settings ?? DEFAULT_SETTINGS,
     };
   }, []);
@@ -192,7 +205,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
     { key: 'spending', label: 'Spending', value: summary.spent, section: 'budget', caption: 'this month' },
     { key: 'savings', label: 'Savings', value: savedTowardGoals, section: 'goals', caption: 'toward goals' },
     { key: 'accounts', label: 'Accounts', value: sheet.assets, section: 'wallet', caption: 'in accounts' },
-    { key: 'debt', label: 'Debt', value: sheet.debt, section: 'wallet', caption: 'owed' },
+    { key: 'debt', label: 'Debt', value: sheet.debt, section: sheet.loans > sheet.cards ? 'loans' : 'wallet', caption: sheet.loans > 0 && sheet.cards > 0 ? 'cards and loans' : sheet.loans > 0 ? 'on loans' : 'owed' },
   ];
 
   const fmt: Fmt = { currency, locale, hidden: hideBalances };
@@ -274,6 +287,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             compact
             hideBalances={hideBalances}
             createRequest={recurringRequest}
+            loanIdForEntry={new Map(data.loans.filter((l) => !l.deleted && l.recurringId).map((l) => [l.recurringId as string, l.id]))}
             flow={{
               entries: data.recurringEntries,
               expenses: data.expenses,
@@ -308,7 +322,11 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             reconcileRequest={reconcileRequest}
           />
         </Cell>
-        <Cell id="goals" index={10} className="col-span-2 md:col-span-6 lg:col-span-5">
+        <div className="col-span-2 grid content-start gap-3 sm:gap-4 md:col-span-6 md:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
+        <Cell id="loans" index={10} className="min-w-0">
+          <LoansHub data={data} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={loanRequest} />
+        </Cell>
+        <Cell id="goals" index={11} className="min-w-0">
           <SavingsGoals
             goals={liveSavingsGoals}
             settings={settings}
@@ -321,6 +339,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             createRequest={goalRequest}
           />
         </Cell>
+        </div>
       </div>
 
       {modal && (

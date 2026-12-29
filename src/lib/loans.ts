@@ -597,6 +597,9 @@ export interface LoanSummary {
   payoff: Projection | null;
   payoffNote: string;
   lastStatement: LoanEvent | null;
+  /** Lender statements and payment/term changes, oldest first. */
+  statements: LoanEvent[];
+  termsChanges: LoanEvent[];
   lastActivity: ISODate | null;
   reminders: Reminder[];
   ledger: LoanLedgerRow[];
@@ -796,6 +799,8 @@ export function summarizeLoan(
     payoff,
     payoffNote,
     lastStatement,
+    statements,
+    termsChanges: events.filter((e) => e.type === 'terms').sort((a, b) => a.date.localeCompare(b.date)),
     lastActivity,
     reminders,
     ledger,
@@ -839,6 +844,34 @@ export function balanceTrend(summary: LoanSummary, months: string[]): Array<{ mo
     if (firstMonth && month < firstMonth && (!opening || month < opening)) return { month, owed: null };
     return { month, owed };
   });
+}
+
+/** Principal owed at the end of `date`, from the ledger (the opening balance before any tracked row). */
+export function principalOn(summary: Pick<LoanSummary, 'ledger' | 'account'>, date: ISODate): Cents {
+  let owed = -summary.account.initialAmount;
+  for (const r of summary.ledger) {
+    if (r.beforeOpening || r.reversed || r.date > date) continue;
+    owed = r.balanceAfter as Cents;
+  }
+  return owed;
+}
+
+/** One CSV statement of a loan's history, oldest first. Amounts in the loan's currency, two decimals. */
+export function statementCsv(summary: LoanSummary, rows: LoanLedgerRow[]): string {
+  const money = (c: Cents | null) => (c == null ? '' : (c / 100).toFixed(2));
+  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const head = ['Date', 'Due date', 'Type', 'Description', 'Total', 'Principal', 'Interest', 'Fees', 'Paid from', 'Principal after', 'Status', 'Reference', 'Notes'];
+  const lines = [head.join(',')];
+  for (const r of rows) {
+    const status = r.beforeOpening ? 'In opening balance' : r.reversed ? 'Reversed' : r.kind === 'payment' && !r.splitKnown ? 'Needs split' : 'Recorded';
+    const source = r.kind !== 'payment' ? '' : r.source === 'third_party' ? `Paid by ${r.payer || 'someone else'}` : r.source === 'untracked' ? 'Account not tracked here' : r.source === 'linked' ? 'Linked transaction' : 'Tracked account';
+    lines.push(
+      [r.date, r.dueDate ?? '', r.kind, r.name, money(r.amount), money(r.kind === 'payment' ? r.principal : null), money(r.interest), money(r.fees), source, money(r.balanceAfter), status, r.reference, r.note]
+        .map((v) => esc(String(v)))
+        .join(','),
+    );
+  }
+  return `# ${summary.account.name} (${summary.currency})\n${lines.join('\n')}\n`;
 }
 
 /** Payments per month: principal, interest and fees, and payments with no split recorded. */

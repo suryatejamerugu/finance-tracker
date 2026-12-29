@@ -6,6 +6,7 @@ import type { UpcomingBill } from '../lib/selectors';
 import { formatMoney, HIDDEN_AMOUNT, monthProgress, shortDate, todayISO } from '../lib/money';
 import { logRecurringEntry, reorder, softDelete } from '../lib/store';
 import { iconFor } from '../lib/icons';
+import { dispatchCommand } from '../lib/commands';
 import { presenceClass, usePresence } from '../hooks/usePresence';
 import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
 import { SegmentedControl } from './ui/SegmentedControl';
@@ -57,6 +58,7 @@ export function UpcomingBills({
   hideBalances,
   createRequest,
   flow,
+  loanIdForEntry,
 }: {
   bills: UpcomingBill[];
   categories: Category[];
@@ -70,6 +72,8 @@ export function UpcomingBills({
   createRequest?: number;
   /** What the 7/15/30-day cash flow view needs. */
   flow?: { entries: RecurringEntry[]; expenses: Expense[]; incomes: Income[]; transfers: Transfer[]; balances: Map<string, Cents> };
+  /** Schedules that belong to a loan: logging one opens the loan's payment form (principal, interest, source). */
+  loanIdForEntry?: Map<string, string>;
 }) {
   const { locale } = settings;
   const today = todayISO();
@@ -104,6 +108,11 @@ export function UpcomingBills({
   }
 
   async function logIt(bill: UpcomingBill) {
+    const loanId = loanIdForEntry?.get(bill.entry.id);
+    if (loanId) {
+      dispatchCommand({ type: 'loan', action: 'pay', loanId, dueDate: bill.dueDate });
+      return;
+    }
     const id = occKey(bill);
     setLogged((s) => new Set(s).add(id));
     await logRecurringEntry(bill.entry, bill.dueDate);
@@ -245,6 +254,7 @@ export function UpcomingBills({
             settings={settings}
             hideBalances={hideBalances}
             onChanged={onChanged}
+            loanIdForEntry={loanIdForEntry}
           />
         ) : (
         <>

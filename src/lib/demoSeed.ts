@@ -9,6 +9,8 @@ import type {
   IncomeCategory,
   IncomeTreatment,
   ISODate,
+  Loan,
+  LoanEvent,
   RecurringEntry,
   SavingsGoal,
   Snapshot,
@@ -51,6 +53,9 @@ const ACCOUNTS: Array<[key: string, name: string, type: AccountType, initial: nu
   ['loan', 'Car Loan', 'loan', -14500, '#4F6D8C'],
   ['brokerage', 'Index Brokerage', 'investment', 8500, '#4C8FB5'],
   ['nre', 'Mumbai NRE Savings', 'nre', 250000, '#B5734C', { currency: 'INR' }],
+  ['student', 'Grad school loan', 'loan', -24850, '#6D5DF6', { icon: 'graduation-cap' }],
+  ['edu', 'Pune MTech loan', 'loan', 0, '#3B82F6', { currency: 'INR', icon: 'book-open' }],
+  ['mortgage', 'Lakeview condo mortgage', 'loan', -186400, '#0EA5A4', { icon: 'home' }],
 ];
 
 const CATEGORIES: Array<[key: string, name: string, budget: number, color: string, icon: string, kind?: CategoryKind, inrBudget?: number]> = [
@@ -65,6 +70,7 @@ const CATEGORIES: Array<[key: string, name: string, budget: number, color: strin
   ['family', 'Family Support', 0, '#D08C2C', 'users', undefined, 15000],
   ['travel', 'Travel', 300, '#7FA8C4', 'plane'],
   ['education', 'Education/Learning', 80, '#8A8F98', 'graduation-cap'],
+  ['loans', 'Loan payments', 1500, '#4F6D8C', 'hand-coins', 'debt', 16000],
 ];
 
 const SOURCES: Array<[key: string, name: string, color: string, icon: string, treatment?: IncomeTreatment]> = [
@@ -224,6 +230,156 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     cardCarry = cardThisMonth;
   }
 
+  /* ---------------------------------- Loans --------------------------------- */
+  // Three fictional loans, each with its own lender figures (interest is the
+  // lender's monthly figure, balance × rate ÷ 12, rounded to the cent):
+  //  - a fixed-rate USD student loan opened from a statement balance, with one
+  //    older payment already inside that balance and a gift from a relative;
+  //  - a floating-rate INR education loan tracked from its first disbursement
+  //    (paid straight to the institute), with a rate cut and one payment sent
+  //    from the US account in dollars;
+  //  - a fixed-rate USD mortgage opened from a statement balance.
+  const first = months[0];
+  const opened = (k: number) => {
+    const mm = months[k];
+    return day(mm.y, mm.m, lastDay(mm.y, mm.m));
+  };
+  const studentOpen = opened(0);
+  const mortgageOpen = opened(1);
+  const eduStart = day(first.y, first.m, 3);
+  const rateCut = day(months[3].y, months[3].m, 16);
+  const owed = { student: 2485000, edu: 0, mortgage: 18640000 };
+  const interestOf = (balance: Cents, rate: number) => Math.round((balance * rate) / 100 / 12);
+  const loanPay = (date: ISODate, name: string, amount: Cents, from: string | null, to: 'student' | 'edu' | 'mortgage', interest: Cents, extra: Partial<Transfer> = {}) => {
+    if (!due(date)) return;
+    transfers.push({ id: id('t', String(++n)), name, amount, date, fromAccountId: from ? A(from) : null, toAccountId: A(to), kind: 'loan_repayment', interest, fees: 0, updatedAt: T, deleted: false, ...extra });
+    owed[to] -= (extra.toAmount ?? amount) - interest;
+  };
+  // An older student loan payment, before tracking began: part of the opening balance, offered as a match.
+  exp(day(first.y, first.m, 12), 'Brightpath student loan payment', 31245, null, 'checking', 'Autopay');
+  for (const { y, m, i } of months) {
+    const D = (d: number) => day(y, m, d);
+    if (i >= 1) {
+      const date = D(12);
+      loanPay(date, 'Grad school loan payment', 31245, 'checking', 'student', interestOf(owed.student, 5.5), { recurringId: id('rec', 'student'), occurrence: date, categoryId: C('loans') });
+    }
+    if (i === 4) loanPay(D(20), 'Grad school loan payment by Aunt Mira', 50000, null, 'student', 0, { funding: 'third_party', payer: 'Aunt Mira', payerTerms: 'gift', paymentType: 'extra', note: 'Birthday gift toward the loan' });
+    if (i >= 2) {
+      const date = D(1);
+      loanPay(date, 'Condo mortgage payment', 114800, 'checking', 'mortgage', interestOf(owed.mortgage, 6.25), { recurringId: id('rec', 'mortgage'), occurrence: date, categoryId: C('loans') });
+    }
+    if (i === 0 && due(D(3))) {
+      transfers.push({ id: id('t', String(++n)), name: 'Pune MTech loan disbursement to Pune Institute of Technology', amount: 60000000, date: D(3), fromAccountId: A('edu'), toAccountId: null, kind: 'loan_disbursement', recipient: 'Pune Institute of Technology', note: 'First semester fees', updatedAt: T, deleted: false });
+      owed.edu += 60000000;
+    }
+    if (i === 3 && due(D(3))) {
+      transfers.push({ id: id('t', String(++n)), name: 'Pune MTech loan disbursement to Pune Institute of Technology', amount: 25000000, date: D(3), fromAccountId: A('edu'), toAccountId: null, kind: 'loan_disbursement', recipient: 'Pune Institute of Technology', note: 'Second semester fees', updatedAt: T, deleted: false });
+      owed.edu += 25000000;
+    }
+    if (i >= 1) {
+      const date = D(7);
+      loanPay(date, 'Pune MTech loan EMI', 1500000, 'nre', 'edu', interestOf(owed.edu, D(7) >= rateCut ? 12 : 12.4), { recurringId: id('rec', 'edu'), occurrence: date, categoryId: C('loans') });
+    }
+    if (i === 4) {
+      // Sent from the US account: $250 including a $5 fee, ₹20,300 credited, all to principal.
+      loanPay(D(23), 'Pune MTech loan prepayment from US', 25000, 'checking', 'edu', 0, { toAmount: 2030000, fxFee: 500, fxRate: 82.86, paymentType: 'extra', reference: 'WIRE-4471', categoryId: C('loans') });
+    }
+  }
+  const ev = (key: string, loanId: string, date: ISODate, extra: Partial<LoanEvent>): LoanEvent => ({ id: id('lev', key), loanId, type: 'rate', date, note: '', updatedAt: T, deleted: false, ...extra });
+  const loanBase = {
+    approvedAmount: null,
+    borrowedBefore: null,
+    startDate: null,
+    history: null,
+    rateType: 'fixed' as const,
+    fixedUntil: null,
+    benchmark: '',
+    spread: null,
+    reviewDate: null,
+    resetDate: null,
+    convention: 'monthly' as const,
+    termMonths: null,
+    maturityDate: null,
+    defaultAccountId: null,
+    categoryId: C('loans'),
+    status: 'repaying' as const,
+    tracking: 'estimate' as const,
+    accrued: null,
+    notes: '',
+    accountRef: '',
+    reminderDays: 3,
+    refinancedFrom: null,
+    refinancedInto: null,
+    dismissedMatches: [],
+    updatedAt: T,
+    deleted: false,
+  };
+  const addYears = (d: ISODate, n: number) => `${Number(d.slice(0, 4)) + n}${d.slice(4)}`;
+  const loans: Loan[] = [
+    {
+      ...loanBase,
+      id: id('loan', 'student'),
+      accountId: A('student'),
+      loanType: 'student',
+      lender: 'Brightpath Loan Servicing',
+      origin: 'existing',
+      borrowedBefore: 3200000,
+      startDate: addYears(studentOpen, -3),
+      recurringId: id('rec', 'student'),
+      defaultAccountId: A('checking'),
+      maturityDate: addYears(studentOpen, 8),
+      termMonths: 120,
+      accountRef: '••••4821',
+      order: 0,
+    },
+    {
+      ...loanBase,
+      id: id('loan', 'edu'),
+      accountId: A('edu'),
+      loanType: 'education',
+      lender: 'Western Coast Bank',
+      origin: 'new',
+      approvedAmount: 120000000,
+      startDate: eduStart,
+      rateType: 'floating',
+      benchmark: 'Repo rate',
+      spread: 5.5,
+      reviewDate: day(tm === 12 ? ty + 1 : ty, (tm % 12) + 1, 16),
+      recurringId: id('rec', 'edu'),
+      defaultAccountId: A('nre'),
+      maturityDate: addYears(eduStart, 7),
+      termMonths: 84,
+      notes: 'Moratorium ended after the first semester; EMIs from the NRE account.',
+      order: 1,
+    },
+    {
+      ...loanBase,
+      id: id('loan', 'mortgage'),
+      accountId: A('mortgage'),
+      loanType: 'mortgage',
+      lender: 'Harborline Mortgage',
+      origin: 'existing',
+      borrowedBefore: 21000000,
+      startDate: addYears(mortgageOpen, -4),
+      fixedUntil: addYears(mortgageOpen, 1),
+      recurringId: id('rec', 'mortgage'),
+      defaultAccountId: A('checking'),
+      maturityDate: addYears(mortgageOpen, 30),
+      termMonths: 360,
+      order: 2,
+    },
+  ];
+  const loanEvents: LoanEvent[] = [
+    ev('student-rate', id('loan', 'student'), studentOpen, { rate: 5.5, note: 'Starting rate' }),
+    ev('edu-rate', id('loan', 'edu'), eduStart, { rate: 12.4, note: 'Starting rate' }),
+    ev('edu-cut', id('loan', 'edu'), rateCut, { rate: 12, note: 'Lender reset after a repo rate cut' }),
+    ev('mortgage-rate', id('loan', 'mortgage'), mortgageOpen, { rate: 6.25, note: 'Starting rate' }),
+  ];
+  for (const a of accounts) {
+    if (a.id === A('student')) a.openingDate = studentOpen;
+    if (a.id === A('mortgage')) a.openingDate = mortgageOpen;
+  }
+
   const rec = (key: string, name: string, type: RecurringEntry['type'], amount: Cents, accountId: string, categoryId: string | null, dayOfMonth: number, icon: string, color: string, order: number, extra: Partial<RecurringEntry> = {}): RecurringEntry => ({
     id: id('rec', key),
     name,
@@ -248,6 +404,9 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     rec('internet', 'Internet', 'expense', 6500, 'checking', C('bills'), 12, 'wifi', '#6E63D8', 3),
     rec('save', 'To savings', 'transfer', 60000, 'checking', null, 2, 'piggy-bank', '#2F7A55', 4, { toAccountId: A('savings'), transferKind: 'transfer' }),
     rec('loan', 'Car loan payment', 'transfer', 38500, 'checking', null, 20, 'car-front', '#4F6D8C', 5, { toAccountId: A('loan'), transferKind: 'loan_repayment' }),
+    rec('student', 'Grad school loan payment', 'transfer', 31245, 'checking', null, 12, 'graduation-cap', '#6D5DF6', 7, { toAccountId: A('student'), transferKind: 'loan_repayment', anchorDate: day(months[1].y, months[1].m, 12) }),
+    rec('edu', 'Pune MTech loan EMI', 'transfer', 1500000, 'nre', null, 7, 'book-open', '#3B82F6', 8, { toAccountId: A('edu'), transferKind: 'loan_repayment', anchorDate: day(months[1].y, months[1].m, 7) }),
+    rec('mortgage', 'Condo mortgage payment', 'transfer', 114800, 'checking', null, 1, 'home', '#0EA5A4', 9, { toAccountId: A('mortgage'), transferKind: 'loan_repayment', anchorDate: day(months[2].y, months[2].m, 1) }),
     rec('insurance', 'Car insurance', 'expense', 114000, 'checking', C('transport'), 9, 'shield-check', '#4C8FB5', 6, {
       frequency: 'yearly',
       monthOfYear: ((tm % 12) + 1),
@@ -272,6 +431,8 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     transfers: sort(transfers),
     savingsGoals,
     recurringEntries,
+    loans,
+    loanEvents,
     settings: { id: 'settings', currency: 'USD', locale: 'en-US', updatedAt: T },
   };
 }

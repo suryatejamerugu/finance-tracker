@@ -11,7 +11,7 @@ import { isMinimalMotion } from './prefs';
  * dashboard has mounted and subscribed.
  */
 export type AddCommandKind = 'expense' | 'income' | 'transfer' | 'account';
-export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'goals' | 'bills';
+export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'loans' | 'goals' | 'bills';
 
 export type Command =
   /** `toAccountId` pre-selects the destination, e.g. a credit card for "Pay a card". */
@@ -24,6 +24,8 @@ export type Command =
   | { type: 'new-goal' }
   | { type: 'new-recurring' }
   | { type: 'reconcile'; accountId?: string }
+  /** Loans: new loan, log a payment (optionally for one loan and due date), open a loan, or the full list. */
+  | { type: 'loan'; action: 'new' | 'pay' | 'open' | 'all'; loanId?: string; dueDate?: string }
   | { type: 'section'; id: SectionId };
 
 type Handler = (cmd: Command) => void;
