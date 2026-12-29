@@ -234,6 +234,8 @@ export interface RecurringEntry extends Synced {
   rescheduled?: Record<ISODate, ISODate>;
   /** Due dates you chose to skip. A skipped occurrence is never shown as due again. */
   skipped?: ISODate[];
+  /** Set on a recurring investment: logging it records an investment (see types InvestmentActivity). */
+  investment?: RecurringInvestment | null;
   /** Day of month, 1-31 — clamped to the real last day of whichever month it's checked against. */
   dayOfMonth: number;
   icon: string;
@@ -474,18 +476,151 @@ export interface LoanEvent extends Synced {
 export const LOAN_EVENT_TYPES = ['rate', 'terms', 'statement', 'payment', 'link'] as const;
 export type LoanEventType = (typeof LOAN_EVENT_TYPES)[number];
 
+/* ------------------------------- Investments ------------------------------ */
+
+/**
+ * Investments record money put into (and taken out of) investment platforms:
+ * invested capital and activity, never market prices, valuations or gains.
+ *
+ * Wherever an investment moves one of your tracked accounts, that movement is
+ * an ordinary ledger row (a transfer, a fee expense or an income), either
+ * created by the investments feature (`managed`) or an existing transaction
+ * the user linked. So every balance still comes from the ledger alone, and
+ * an investment is never counted in a balance twice. See lib/investments.ts
+ * for the totals and lib/accounting.ts for how those rows are classified.
+ */
+export const PLATFORM_TYPES = ['brokerage', 'crypto', 'mutual_fund', 'retirement', 'bank', 'real_estate', 'private', 'other'] as const;
+export type PlatformType = (typeof PLATFORM_TYPES)[number];
+
+export interface InvestmentPlatform extends Synced {
+  name: string;
+  /** Optional account label at the platform ("Roth IRA", "Individual"). */
+  accountName: string;
+  currency: string;
+  platformType: PlatformType;
+  icon: string;
+  color: string;
+  notes: string;
+  status: 'active' | 'archived';
+  /** A wallet account that holds this platform's balance, if you track one. Money in and out of the platform moves it. */
+  accountId: string | null;
+  /** The budget category investments here count toward. Unset: the default investment category. */
+  categoryId: string | null;
+  order: number;
+}
+
+/**
+ * A custom investment type, or the user's changes to a built-in one (same
+ * id as the built-in, see lib/investments.ts). Built-in types live in code,
+ * so nothing is seeded and no device can create a duplicate of them.
+ */
+export interface InvestmentType extends Synced {
+  name: string;
+  icon: string;
+  color: string;
+  order: number;
+  /** Budget category for investments of this type. Unset: the platform's, then the default. */
+  categoryId: string | null;
+  /** Built-ins only: hidden from pickers (rows already using it keep it). */
+  hidden?: boolean;
+}
+
+/**
+ *  invest       direct investment: money from outside the platform, invested (funding + purchase in one)
+ *  deposit      money from outside the platform, kept as platform cash (not invested yet)
+ *  buy          an investment purchase using platform cash
+ *  contribution an employer or other third-party contribution, invested
+ *  withdrawal   money taken out of the platform
+ *  sale         sale proceeds kept on the platform as cash
+ *  fee          a fee charged by the platform
+ *  dividend     dividends or interest the user chose to record
+ *  move         a transfer from one platform to another
+ *  adjustment   a correction to the platform's cash (record only)
+ */
+export const INVESTMENT_ACTIVITY_KINDS = ['invest', 'deposit', 'buy', 'contribution', 'withdrawal', 'sale', 'fee', 'dividend', 'move', 'adjustment'] as const;
+export type InvestmentActivityKind = (typeof INVESTMENT_ACTIVITY_KINDS)[number];
+
+export type InvestmentFunding = 'tracked' | 'untracked' | 'third_party';
+
+export interface InvestmentActivity extends Synced {
+  kind: InvestmentActivityKind;
+  platformId: string;
+  /** Built-in or custom investment type id. */
+  typeId: string | null;
+  date: ISODate;
+  /** In `currency`, the platform's currency. Always positive. For a withdrawal: the gross amount taken out. */
+  amount: Cents;
+  currency: string;
+  /** Optional asset name ("VTI", "HDFC Flexi Cap") and quantity. Never required. */
+  asset: string;
+  quantity?: number | null;
+  /** Fees on top of `amount`, in `currency`. */
+  fees?: Cents | null;
+  note: string;
+  reference?: string;
+  /** invest / deposit / contribution: where the money came from. */
+  funding?: InvestmentFunding | null;
+  /** The funding account (tracked funding), or where a withdrawal or dividend went. */
+  accountId?: string | null;
+  /** Third-party money: who, and what kind of contributor. Never income. */
+  contributor?: 'employer' | 'family' | 'other' | null;
+  payer?: string;
+  /** Funded from an account in another currency: what left that account (including fxFee), in its currency, the rate given and the conversion fee. */
+  sourceAmount?: Cents | null;
+  sourceCurrency?: string | null;
+  fxRate?: number | null;
+  fxFee?: Cents | null;
+  /** Withdrawal into an account in another currency: what arrived there, in its currency. */
+  received?: Cents | null;
+  /** move: the platform the money went to. */
+  toPlatformId?: string | null;
+  /** adjustment: whether it adds to or takes from platform cash. */
+  direction?: 'in' | 'out' | null;
+  /** dividend: the income source to record it under. */
+  sourceId?: string | null;
+  /**
+   * The ledger row that carries this activity's effect on a tracked account.
+   * managed: created (and kept in step) by the investments feature; deleting the activity deletes it.
+   * Otherwise a transaction the user linked; unlinking never changes or deletes it.
+   */
+  txTable?: 'expenses' | 'transfers' | 'incomes' | null;
+  txId?: string | null;
+  managed?: boolean;
+  /** Managed only: a separate fee expense. */
+  feeTxId?: string | null;
+  /** Linked only: the part of the transaction, in its currency, that was this investment. Unset = all of it. */
+  allocated?: Cents | null;
+  /** Linked only: the user chose to count the linked transaction as investing instead of spending. */
+  reclassify?: boolean;
+  /** Entered after the fact, as a record only: no account balance was changed. */
+  historical?: boolean;
+  recurringId?: string | null;
+  occurrence?: ISODate | null;
+  /** Rows saved together share a batch id, so a bulk link can be undone in one step. */
+  batch?: string | null;
+}
+
+/** A recurring investment: a recurring entry (type 'transfer') carrying the platform and type it invests in. */
+export interface RecurringInvestment {
+  platformId: string;
+  typeId: string | null;
+  funding: InvestmentFunding;
+}
+
 export interface Settings {
   id: 'settings';
   currency: string;
   locale: string;
   /** Merchant rules for category suggestions (lib/categorize.ts). Synced with the settings row. */
   categoryRules?: CategoryRule[];
+  /** Investments: the default budget category investments count toward. Unset: the category named "Investment", if any. */
+  investmentCategoryId?: string | null;
   updatedAt: number;
 }
 
 import type { CategoryRule } from './lib/categorize';
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export interface Snapshot {
   schemaVersion: number;
@@ -501,6 +636,10 @@ export interface Snapshot {
   /** Added in schema 10. Missing in older backups, which simply have no loans. */
   loans?: Loan[];
   loanEvents?: LoanEvent[];
+  /** Added in schema 11. Missing in older backups, which simply have no investments. */
+  investmentPlatforms?: InvestmentPlatform[];
+  investmentTypes?: InvestmentType[];
+  investmentActivities?: InvestmentActivity[];
   settings: Settings;
 }
 

@@ -5,6 +5,9 @@ import type {
   Expense,
   Income,
   IncomeCategory,
+  InvestmentActivity,
+  InvestmentPlatform,
+  InvestmentType,
   Loan,
   LoanEvent,
   RecurringEntry,
@@ -22,8 +25,11 @@ export type Soft =
   | 'savingsGoals'
   | 'recurringEntries'
   | 'loans'
-  | 'loanEvents';
-type Row = Expense | Income | Transfer | Category | Account | IncomeCategory | SavingsGoal | RecurringEntry | Loan | LoanEvent;
+  | 'loanEvents'
+  | 'investmentPlatforms'
+  | 'investmentTypes'
+  | 'investmentActivities';
+type Row = Expense | Income | Transfer | Category | Account | IncomeCategory | SavingsGoal | RecurringEntry | Loan | LoanEvent | InvestmentPlatform | InvestmentType | InvestmentActivity;
 
 const TABLE_LABEL: Record<Soft, string> = {
   expenses: 'expense',
@@ -36,6 +42,9 @@ const TABLE_LABEL: Record<Soft, string> = {
   recurringEntries: 'recurring entry',
   loans: 'loan',
   loanEvents: 'loan update',
+  investmentPlatforms: 'platform',
+  investmentTypes: 'investment type',
+  investmentActivities: 'investment',
 };
 
 export interface UndoState {
@@ -43,6 +52,8 @@ export interface UndoState {
   id: string;
   previous: Row;
   label: string;
+  /** Other rows changed by the same action (an investment and the ledger rows it created), restored together. */
+  also?: Array<{ table: Soft; previous: Row }>;
 }
 
 export const DURATION_MS = 8000;
@@ -73,6 +84,15 @@ export function recordUndo(table: Soft, id: string, previous: Row, action: 'edit
   notify();
 }
 
+/** One undo for an action that changed several rows at once. The first row names the action. */
+export function recordUndoMany(rows: Array<{ table: Soft; previous: Row }>, action: 'edit' | 'delete', label?: string): void {
+  if (!rows.length) return;
+  const [first, ...rest] = rows;
+  recordUndo(first.table, (first.previous as { id: string }).id, first.previous, action);
+  if (state) state = { ...state, also: rest, ...(label ? { label } : {}) };
+  notify();
+}
+
 export function subscribeUndo(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -89,13 +109,14 @@ export function getUndoState(): UndoState | null {
  */
 export async function performUndo(): Promise<void> {
   if (!state) return;
-  const { table, previous } = state;
+  const { table, previous, also = [] } = state;
   if (timer) clearTimeout(timer);
   timer = null;
   state = null;
-  await (db[table] as unknown as { put: (row: unknown) => Promise<unknown> }).put({
-    ...previous,
-    updatedAt: Date.now(),
+  const now = Date.now();
+  const rows = [{ table, previous }, ...also];
+  await db.transaction('rw', [...new Set(rows.map((r) => db[r.table]))], async () => {
+    for (const r of rows) await (db[r.table] as unknown as { put: (row: unknown) => Promise<unknown> }).put({ ...r.previous, updatedAt: now });
   });
   notify();
 }

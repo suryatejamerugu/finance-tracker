@@ -76,6 +76,8 @@ export interface CashFlowInput {
   /** Card id → statement balance still unpaid and its next due date (from creditCardStatus). */
   cardsDue?: Map<string, { statementBalance: Cents | null; nextDueDate: ISODate | null }>;
   homeCurrency: string;
+  /** Logged recurring investments, so an occurrence funded from an untracked account still reads as logged. */
+  investmentActivities?: Array<Pick<Transfer, 'id' | 'deleted' | 'date' | 'recurringId' | 'occurrence' | 'amount'>>;
 }
 
 export function projectCashFlow(input: CashFlowInput, today: ISODate, days: number): CashFlowProjection {
@@ -84,7 +86,7 @@ export function projectCashFlow(input: CashFlowInput, today: ISODate, days: numb
   const accountById = new Map(input.accounts.filter((a) => !a.deleted).map((a) => [a.id, a]));
   const currencyOf = (id: string | null | undefined) => (id && accountById.get(id)?.currency) || input.homeCurrency;
   const rows = [...input.expenses, ...input.incomes, ...input.transfers];
-  const logged = indexLogged(rows);
+  const logged = indexLogged([...rows, ...(input.investmentActivities ?? [])]);
   const rowById = new Map<string, Expense | Income | Transfer>();
   for (const r of rows) if (!r.deleted && r.recurringId) rowById.set(r.id, r);
 

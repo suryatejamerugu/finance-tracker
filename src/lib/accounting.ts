@@ -75,6 +75,18 @@
  * user marked it as not yet reflected in the balance ('balance') and its
  * principal is known. That applies whatever its date, because the user said
  * the opening balance doesn't include it.
+ * INVESTMENTS (lib/investments.ts, types InvestmentActivity). Wherever an
+ * investment moves a tracked account, that movement is an ordinary ledger
+ * row, so balances never change here and nothing is counted twice:
+ *  - a row the investments feature created for an investment (a transfer
+ *    from the funding account) counts as a savings allocation, never as
+ *    spending; its conversion fee, if any, is spending;
+ *  - a linked existing transaction keeps its effect exactly as it was,
+ *    UNLESS the user chose "count as investing" for it: then the linked
+ *    part moves from spending to savings (its budget use is unchanged);
+ *  - platform fees are separate fee expenses (spending, and budget use in
+ *    their category); withdrawals are transfers in, never income; only a
+ *    dividend the user records as income is income.
  * CROSS-CURRENCY transfers (toAmount set, accounts in different currencies)
  * become two movements, one per currency: the source leg carries the money
  * that left (cash out, transfer fees as spending, budget use) and the
@@ -92,6 +104,7 @@ import type {
   Income,
   IncomeCategory,
   IncomeTreatment,
+  InvestmentActivity,
   ISOMonth,
   Loan,
   LoanEvent,
@@ -277,6 +290,8 @@ export interface Movement {
   leg?: 'source' | 'destination';
   /** A loan payment made by someone else: it moves only the loan. */
   paidByOthers?: boolean;
+  /** Carries an investment (see INVESTMENTS above): counted as a savings allocation. */
+  invested: boolean;
 }
 
 export interface LedgerInput {
@@ -289,6 +304,46 @@ export interface LedgerInput {
   /** Optional: loan profiles and their past-payment records (see PAST PAYMENTS above). */
   loans?: Loan[];
   loanEvents?: LoanEvent[];
+  /** Optional: investment activity, which decides how the ledger rows it created or linked are counted. */
+  investmentActivities?: InvestmentActivity[];
+}
+
+/* ------------------------------- Investments ------------------------------ */
+
+/** Activity kinds where money goes INTO an investment from outside the platform. */
+export const INVESTING_KINDS: ReadonlySet<InvestmentActivity['kind']> = new Set(['invest', 'deposit']);
+
+/** The stable id of the link between a transaction and an investment: one per transaction, on every device. */
+export const investmentLinkId = (table: 'expenses' | 'transfers' | 'incomes', txId: string) => `invlink_${table}_${txId}`;
+
+interface InvestedRow {
+  /** The part of the row that was invested, in the row's currency. Null: all of it. */
+  part: Cents | null;
+  /** Conversion fee inside the row (managed rows to an untracked platform), counted as spending. */
+  fxFee: Cents;
+  /**
+   * Money already inside investments moving around (a withdrawal, a move
+   * between platforms) or someone else's money (an employer contribution):
+   * never your savings, never income.
+   */
+  neutral: boolean;
+}
+
+/** Ledger rows ("table:id") that carry an investment, and how each should be counted. */
+export function investedRows(activities: InvestmentActivity[] | undefined): Map<string, InvestedRow> {
+  const out = new Map<string, InvestedRow>();
+  for (const a of activities ?? []) {
+    if (a.deleted || !a.txTable || !a.txId) continue;
+    const key = `${a.txTable}:${a.txId}`;
+    if (a.managed && (a.kind === 'withdrawal' || a.kind === 'move' || a.kind === 'contribution' || a.funding === 'third_party')) {
+      out.set(key, { part: null, fxFee: 0, neutral: true });
+      continue;
+    }
+    if (!INVESTING_KINDS.has(a.kind)) continue;
+    if (!a.managed && !a.reclassify) continue;
+    out.set(key, { part: a.managed ? null : (a.allocated ?? null), fxFee: a.managed ? Math.max(0, a.fxFee ?? 0) : 0, neutral: false });
+  }
+  return out;
 }
 
 /* ------------------------------ Past payments ----------------------------- */
@@ -395,6 +450,7 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
   const categoryById = new Map(input.categories.map((c) => [c.id, c]));
   const sourceById = new Map(input.incomeCategories.map((c) => [c.id, c]));
   const expenseById = new Map(input.expenses.map((e) => [e.id, e]));
+  const invested = investedRows(input.investmentActivities);
 
   const catKind = (id: string | null): CategoryKind => (id ? (categoryById.get(id)?.kind ?? 'spending') : 'spending');
   /** A balance effect, unless the account's opening balance already includes rows from that date. */
@@ -426,6 +482,7 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
     effects: [] as Array<[string, Cents]>,
     derived: false,
     reversed: false,
+    invested: false,
   });
 
   /** Spending-like amount routed by the category's kind: consumption, debt or savings. */
@@ -464,6 +521,14 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
       route(m, categoryId, e.amount, kind === 'interest' || kind === 'fee');
       m.budget = e.amount;
       if (isCashAccount(account)) m.cashOut = e.amount;
+      const inv = kind === 'purchase' ? invested.get(`expenses:${e.id}`) : undefined;
+      if (inv && !inv.neutral && catKind(categoryId) === 'spending') {
+        // The user chose to count this linked expense as investing: the invested part leaves spending.
+        const part = Math.min(inv.part ?? e.amount, e.amount);
+        m.spending -= part;
+        m.savings += part;
+        m.invested = true;
+      }
     }
     out.push({ ...m, kind: label, currency: currencyOf(e.accountId) });
   }
@@ -563,6 +628,11 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
         dest.debtPayment = principal;
         dest.spending = charges;
       } else if (kind === 'transfer' && SAVINGS_TYPES.has(to!.type) && !SAVINGS_TYPES.has(from!.type)) dest.savings = arrived;
+      const inv = kind === 'transfer' ? invested.get(`transfers:${t.id}`) : undefined;
+      if (inv) {
+        dest.savings = inv.neutral ? 0 : arrived;
+        dest.invested = true;
+      }
       out.push({ ...dest, kind, currency: to!.currency });
       continue;
     }
@@ -578,6 +648,20 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
       m.spending = charges;
     } else if (kind === 'transfer' && to && SAVINGS_TYPES.has(to.type) && !(from && SAVINGS_TYPES.has(from.type))) {
       m.savings = t.amount;
+    }
+    const inv = kind === 'transfer' ? invested.get(`transfers:${t.id}`) : undefined;
+    if (inv?.neutral) {
+      m.savings = 0;
+      if (!t.fromAccountId) m.cashIn = 0; // someone else's money arriving on a platform
+      m.invested = true;
+    } else if (inv) {
+      // Money moved into an investment. A conversion fee inside it is spending; the rest is a savings allocation, counted once.
+      const part = Math.min(inv.part ?? t.amount, t.amount);
+      const fee = Math.min(inv.fxFee, part);
+      m.savings = part - fee;
+      m.spending += fee;
+      if (!t.fromAccountId) m.cashIn = 0; // from your own account that isn't tracked here: no tracked cash moved
+      m.invested = true;
     }
     if (m.categoryId) m.budget = t.amount;
     out.push({ ...m, kind, currency });

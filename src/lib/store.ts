@@ -1,3 +1,4 @@
+import { logRecurringInvestment } from './investmentStore';
 import { db, DEFAULT_SETTINGS } from './db';
 import { uid } from './money';
 import { recordUndo, type Soft } from './undo';
@@ -712,6 +713,11 @@ export async function logRecurringEntry(
   dueDate: ISODate,
   overrides: { amount?: Cents; date?: ISODate } = {},
 ): Promise<LogResult> {
+  if (entry.investment) {
+    // A recurring investment: recorded through investments, so it is counted as investing and never logged twice.
+    const r = await logRecurringInvestment(entry, dueDate, overrides);
+    return r.status === 'already-logged' ? 'already-logged' : 'logged';
+  }
   const id = occurrenceRowId(entry.id, dueDate);
   const table = entry.type === 'expense' ? db.expenses : entry.type === 'income' ? db.incomes : db.transfers;
   const existing = await (table as typeof db.expenses).get(id);

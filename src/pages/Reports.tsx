@@ -34,7 +34,7 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
   }
 
   const data = useLiveQuery(async () => {
-    const [accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, loans, loanEvents, settings] = await Promise.all([
+    const [accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, loans, loanEvents, investmentPlatforms, investmentTypes, investmentActivities, settings] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.incomeCategories.toArray(),
@@ -44,9 +44,12 @@ export function Reports({ onChanged, hideBalances }: PageProps) {
       db.recurringEntries.toArray(),
       db.loans.toArray(),
       db.loanEvents.toArray(),
+      db.investmentPlatforms.toArray(),
+      db.investmentTypes.toArray(),
+      db.investmentActivities.toArray(),
       db.settings.get('settings'),
     ]);
-    return { accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, loans, loanEvents, settings: settings ?? DEFAULT_SETTINGS };
+    return { accounts, categories, incomeCategories, expenses, incomes, transfers, recurringEntries, loans, loanEvents, investmentPlatforms, investmentTypes, investmentActivities, settings: settings ?? DEFAULT_SETTINGS };
   }, []);
 
   if (!data) {

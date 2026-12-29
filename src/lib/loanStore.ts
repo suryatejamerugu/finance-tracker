@@ -16,7 +16,7 @@ import { recordUndo } from './undo';
 import { occurrenceRowId } from './recurrence';
 import { addTransfer, updateTransfer, type TransferInput } from './store';
 import { LOAN_TYPE_META, draftProblem, maskAccountRef, type LinkDraft, type LoanFrequency } from './loans';
-import { linkId, paymentParts } from './accounting';
+import { investmentLinkId, linkId, paymentParts } from './accounting';
 import type {
   Account,
   Cents,
@@ -690,7 +690,7 @@ export async function reassignPastPayment(id: string, toLoanId: string): Promise
 export async function linkTransactions(loanId: string, drafts: LinkDraft[]): Promise<{ batch: string; linked: number }> {
   if (!drafts.length) throw new Error('Choose at least one transaction.');
   const batch = uid();
-  await db.transaction('rw', [db.loans, db.accounts, db.loanEvents, db.expenses, db.transfers], async () => {
+  await db.transaction('rw', [db.loans, db.accounts, db.loanEvents, db.expenses, db.transfers, db.investmentActivities], async () => {
     const loan = await db.loans.get(loanId);
     const account = loan ? await db.accounts.get(loan.accountId) : null;
     if (!loan || loan.deleted || !account) throw new Error('That loan no longer exists.');
@@ -721,6 +721,8 @@ export async function linkTransactions(loanId: string, drafts: LinkDraft[]): Pro
         txAccount = t.fromAccountId;
       }
       const id = linkId(d.table, d.id);
+      const invLink = await db.investmentActivities.get(investmentLinkId(d.table, d.id));
+      if (invLink && !invLink.deleted) throw new Error(`${label} is linked to an investment. Unlink it there first.`);
       const existing = await db.loanEvents.get(id);
       if (existing && !existing.deleted && loans.get(existing.loanId) && !loans.get(existing.loanId)!.deleted) {
         const other = loans.get(existing.loanId)!;

@@ -12,7 +12,7 @@ import type {
   SavingsGoal,
   Transfer,
 } from '../types';
-import type { IncomeCategory } from '../types';
+import type { IncomeCategory, InvestmentActivity } from '../types';
 import { monthOf, shiftMonth, toISODate } from './money';
 import { resolveDistinctColors } from './colors';
 import { openOccurrences } from './recurrence';
@@ -28,6 +28,7 @@ import {
 
 /** Optional extra tables so the older call signatures can still run through the full accounting rules. */
 export interface LedgerContext {
+  investmentActivities?: InvestmentActivity[];
   incomes?: Income[];
   transfers?: Transfer[];
   categories?: Category[];
@@ -114,6 +115,7 @@ export function buildCategoryStatuses(
       expenses,
       incomes: ctx.incomes ?? [],
       transfers: ctx.transfers ?? [],
+      investmentActivities: ctx.investmentActivities,
     },
     homeCurrency,
   );
@@ -377,6 +379,7 @@ export function monthSummary(
       expenses,
       incomes,
       transfers: ctx.transfers ?? [],
+      investmentActivities: ctx.investmentActivities,
     },
     homeCurrency,
   );
@@ -691,10 +694,12 @@ export function upcomingBills(
   incomes: Income[],
   today: ISODate,
   transfers: Transfer[] = [],
+  /** Logged recurring investments (an occurrence funded from an untracked account has no transaction). */
+  investmentActivities: Array<Pick<Transfer, 'deleted' | 'date' | 'recurringId' | 'occurrence'>> = [],
 ): UpcomingBill[] {
   const [y, m] = today.split('-').map(Number);
   const monthEnd = `${today.slice(0, 7)}-${pad2(lastDayOf(y, m))}`;
-  return openOccurrences(entries, [...expenses, ...incomes, ...transfers], today, monthEnd);
+  return openOccurrences(entries, [...expenses, ...incomes, ...transfers, ...investmentActivities], today, monthEnd);
 }
 
 /** A savings goal's progress, clamped to [0, 100] and safe against a target of 0 (shows as 0% rather than dividing by zero). */

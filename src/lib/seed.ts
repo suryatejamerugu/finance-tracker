@@ -98,7 +98,7 @@ export async function seedIfEmpty(): Promise<void> {
 /** Demo mode: fill the (separate, demo-only) database with the fictional dataset the first time it opens. */
 async function seedDemoIfEmpty(): Promise<void> {
   const { buildDemoSnapshot } = await import('./demoSeed');
-  await db.transaction('rw', [db.accounts, db.categories, db.incomeCategories, db.expenses, db.incomes, db.transfers, db.savingsGoals, db.recurringEntries, db.loans, db.loanEvents, db.settings], async () => {
+  await db.transaction('rw', [db.accounts, db.categories, db.incomeCategories, db.expenses, db.incomes, db.transfers, db.savingsGoals, db.recurringEntries, db.loans, db.loanEvents, db.investmentPlatforms, db.investmentTypes, db.investmentActivities, db.settings], async () => {
     if ((await db.accounts.count()) > 0) return;
     const snap = buildDemoSnapshot(todayISO());
     await db.accounts.bulkPut(snap.accounts);
@@ -111,6 +111,9 @@ async function seedDemoIfEmpty(): Promise<void> {
     await db.recurringEntries.bulkPut(snap.recurringEntries);
     await db.loans.bulkPut(snap.loans ?? []);
     await db.loanEvents.bulkPut(snap.loanEvents ?? []);
+    await db.investmentPlatforms.bulkPut(snap.investmentPlatforms ?? []);
+    await db.investmentTypes.bulkPut(snap.investmentTypes ?? []);
+    await db.investmentActivities.bulkPut(snap.investmentActivities ?? []);
     await db.settings.put(snap.settings);
   });
 }

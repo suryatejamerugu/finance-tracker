@@ -9,6 +9,9 @@ import {
   type Expense,
   type Income,
   type IncomeCategory,
+  type InvestmentActivity,
+  type InvestmentPlatform,
+  type InvestmentType,
   type Loan,
   type LoanEvent,
   type RecurringEntry,
@@ -68,6 +71,9 @@ class LedgerDB extends Dexie {
   recurringEntries!: EntityTable<RecurringEntry, 'id'>;
   loans!: EntityTable<Loan, 'id'>;
   loanEvents!: EntityTable<LoanEvent, 'id'>;
+  investmentPlatforms!: EntityTable<InvestmentPlatform, 'id'>;
+  investmentTypes!: EntityTable<InvestmentType, 'id'>;
+  investmentActivities!: EntityTable<InvestmentActivity, 'id'>;
   settings!: EntityTable<Settings, 'id'>;
 
   constructor() {
@@ -243,6 +249,18 @@ class LedgerDB extends Dexie {
     // Existing loan-type accounts are NOT turned into loan profiles
     // automatically: the Loans card offers that, and the user confirms it.
     this.version(11).stores({ loans: 'id, accountId, order', loanEvents: 'id, loanId, date' });
+
+    // v12: investments. Three new tables: platforms, custom investment types
+    // (built-in types live in code, so nothing is seeded) and investment
+    // activity. Nothing existing is rewritten: recurring entries and settings
+    // gain optional fields that mean "as before" when absent, and existing
+    // investment-related transactions stay exactly as they are until the user
+    // links them.
+    this.version(12).stores({
+      investmentPlatforms: 'id, order',
+      investmentTypes: 'id, order',
+      investmentActivities: 'id, platformId, date, txId',
+    });
   }
 }
 
@@ -282,6 +300,9 @@ export async function buildSnapshot(): Promise<Snapshot> {
     recurringEntries,
     loans,
     loanEvents,
+    investmentPlatforms,
+    investmentTypes,
+    investmentActivities,
     settings,
   ] = await Promise.all([
     db.accounts.toArray(),
@@ -294,6 +315,9 @@ export async function buildSnapshot(): Promise<Snapshot> {
     db.recurringEntries.toArray(),
     db.loans.toArray(),
     db.loanEvents.toArray(),
+    db.investmentPlatforms.toArray(),
+    db.investmentTypes.toArray(),
+    db.investmentActivities.toArray(),
     getSettings(),
   ]);
   return {
@@ -309,6 +333,9 @@ export async function buildSnapshot(): Promise<Snapshot> {
     recurringEntries,
     loans,
     loanEvents,
+    investmentPlatforms,
+    investmentTypes,
+    investmentActivities,
     settings,
   };
 }
@@ -446,6 +473,23 @@ export function normalizeLoans(loans: unknown[]): Loan[] {
   })) as Loan[];
 }
 
+/** Fills fields a platform row from an earlier build may lack. */
+export function normalizePlatforms(rows: unknown[]): InvestmentPlatform[] {
+  return (rows as Array<Partial<InvestmentPlatform> & { id: string; name: string; updatedAt: number; deleted: boolean }>).map((p) => ({
+    accountName: '',
+    currency: 'USD',
+    platformType: 'other',
+    icon: 'trending-up',
+    color: '#4F6D8C',
+    notes: '',
+    status: 'active',
+    accountId: null,
+    categoryId: null,
+    order: 0,
+    ...p,
+  })) as InvestmentPlatform[];
+}
+
 const TABLES = [
   'accounts',
   'categories',
@@ -457,6 +501,9 @@ const TABLES = [
   'recurringEntries',
   'loans',
   'loanEvents',
+  'investmentPlatforms',
+  'investmentTypes',
+  'investmentActivities',
   'settings',
 ] as const;
 
@@ -485,6 +532,10 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
     // Absent from snapshots older than schema 10: an older device simply has no loan rows to contribute.
     loans: mergeRows(local.loans ?? [], normalizeLoans(remote.loans ?? [])),
     loanEvents: mergeRows(local.loanEvents ?? [], remote.loanEvents ?? []),
+    // Absent from snapshots older than schema 11.
+    investmentPlatforms: mergeRows(local.investmentPlatforms ?? [], normalizePlatforms(remote.investmentPlatforms ?? [])),
+    investmentTypes: mergeRows(local.investmentTypes ?? [], remote.investmentTypes ?? []),
+    investmentActivities: mergeRows(local.investmentActivities ?? [], remote.investmentActivities ?? []),
   };
   // A device that seeded its defaults before its first sync brings
   // untouched copies of rows the user already has. Archive those copies
@@ -502,6 +553,9 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
     await db.recurringEntries.bulkPut(merged.recurringEntries);
     await db.loans.bulkPut(merged.loans);
     await db.loanEvents.bulkPut(merged.loanEvents);
+    await db.investmentPlatforms.bulkPut(merged.investmentPlatforms);
+    await db.investmentTypes.bulkPut(merged.investmentTypes);
+    await db.investmentActivities.bulkPut(merged.investmentActivities);
     if (remote.settings && remote.settings.updatedAt > local.settings.updatedAt) {
       await db.settings.put(remote.settings);
     }
@@ -544,6 +598,9 @@ export async function replaceWithSnapshot(snap: Snapshot): Promise<void> {
     recurringEntries: snap.recurringEntries ?? [],
     loans: normalizeLoans(snap.loans ?? []),
     loanEvents: snap.loanEvents ?? [],
+    investmentPlatforms: normalizePlatforms(snap.investmentPlatforms ?? []),
+    investmentTypes: snap.investmentTypes ?? [],
+    investmentActivities: snap.investmentActivities ?? [],
     settings: [],
   };
   const now = Date.now();
