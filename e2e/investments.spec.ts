@@ -229,3 +229,13 @@ test('a platform statement exports as PDF and CSV on the device', async ({ page 
   expect(text.toLowerCase()).toContain('not market value');
   expect(text).not.toContain('Comet Exchange');
 });
+
+test('platform pickers follow the order you set', async ({ page }) => {
+  await openDemo(page);
+  const sheet = await openInvestments(page);
+  await sheet.getByRole('button', { name: 'Link existing transactions' }).click();
+  const link = page.getByRole('dialog', { name: 'Link existing transactions' });
+  await expect(link.getByLabel('Platform')).toHaveValue('demo-iplat-index');
+  const options = await link.getByLabel('Platform').locator('option').allInnerTexts();
+  expect(options).toEqual(['Index Brokerage (USD)', 'Comet Exchange (USD)', 'Kaveri Mutual Fund (INR)', 'Acme 401(k) (USD)']);
+});

@@ -163,7 +163,8 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       db.recurringEntries.toArray(),
       db.loans.toArray(),
       db.loanEvents.toArray(),
-      db.investmentPlatforms.toArray(),
+      // In the order you set (a row missing `order` still loads, last).
+      db.investmentPlatforms.toArray().then((r) => r.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))),
       db.investmentTypes.toArray(),
       db.investmentActivities.toArray(),
       db.settings.get('settings'),
