@@ -6,6 +6,7 @@ import { CATEGORY_KIND_LABELS } from './accounting';
 import { formatMoney } from './money';
 import type { ReportModel, StatementRow } from './pdfReport';
 import type { LoanLedgerRow, LoanSummary } from './loans';
+import { ledgerStatus } from './loans';
 import type { PdfPaper, PdfSection, PdfTheme } from './pdfOptions';
 
 /**
@@ -691,9 +692,11 @@ export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatement
   const s = summary;
   const tiles: Array<[string, string, string]> = [
     [s.unconfirmed.count ? 'Principal owed (unconfirmed)' : 'Principal owed', money(Math.max(0, s.outstanding)), s.totalOwed.includesAccrued ? `Known total ${money(s.totalOwed.amount)}` : 'Recorded'],
-    [s.loan.origin === 'new' ? 'Paid so far' : 'Paid since tracking', money(s.tracked.paid), `${s.tracked.payments} ${s.tracked.payments === 1 ? 'payment' : 'payments'}`],
-    ['Principal paid', money(s.tracked.principal), s.unconfirmed.count ? `${s.unconfirmed.count} without a split` : 'Recorded'],
-    ['Interest and fees paid', money(s.tracked.interest + s.tracked.fees), 'Recorded'],
+    s.account.openingDate
+      ? ['Paid since tracking', money(s.lifetime.since.paid), `${s.lifetime.since.payments} ${s.lifetime.since.payments === 1 ? 'payment' : 'payments'} · before: ${money(s.lifetime.before.paid)}`]
+      : ['Paid so far', money(s.lifetime.all.paid), `${s.lifetime.all.payments} ${s.lifetime.all.payments === 1 ? 'payment' : 'payments'}`],
+    ['Principal repaid (recorded)', money(s.lifetime.all.principal), s.lifetime.all.unallocated ? `${money(s.lifetime.all.unallocated)} not assigned` : 'Lifetime, recorded'],
+    ['Interest and fees (recorded)', money(s.lifetime.all.interest + s.lifetime.all.fees), 'Lifetime, recorded'],
     ['Rate now', s.rate != null ? `${s.rate}% ${s.loan.rateType}` : 'Not set', s.loan.benchmark || ''],
     ['Estimated payoff', s.payoff?.payoffDate ? day(s.payoff.payoffDate) : '—', 'Estimate, not a lender figure'],
   ];
@@ -717,7 +720,7 @@ export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatement
   y += 2 * (th + gap) + 4;
 
   const notes: string[] = [];
-  if (s.account.openingDate) notes.push(`Tracking started from the balance on ${day(s.account.openingDate)}; entries on or before that date are already in the opening balance.`);
+  if (s.account.openingDate) notes.push(`Tracking started from the balance on ${day(s.account.openingDate)}. Payments on or before that date are already in the opening balance unless marked as lowering it. Lifetime figures include only payments recorded, entered or linked here.`);
   if (s.tracked.paidByOthers) notes.push(`Paid by others: ${money(s.tracked.paidByOthers)}.`);
   if (opts.redact) notes.push('Amounts are hidden in this statement.');
   font('normal', 8.5, MUTED);
@@ -728,7 +731,11 @@ export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatement
   }
   y += 2;
 
-  const status = (r: LoanLedgerRow) => (r.beforeOpening ? 'In opening balance' : r.reversed ? 'Reversed' : r.kind === 'payment' && !r.splitKnown ? 'Needs split' : '');
+  const status = (r: LoanLedgerRow) => {
+    const st = ledgerStatus(r);
+    const extra = r.kind === 'payment' && r.unallocated > 0 && r.principalConfirmed ? `${money(r.unallocated)} not assigned` : '';
+    return [st === 'Recorded' ? '' : st, r.record === 'manual' ? 'Entered by hand' : r.record === 'link' ? 'Linked transaction' : '', extra].filter(Boolean).join(' · ');
+  };
   const kind = (r: LoanLedgerRow) => (r.kind === 'payment' ? 'Payment' : r.kind === 'disbursement' ? 'Disbursement' : r.kind === 'charge' ? 'Added to balance' : 'Adjustment');
   autoTable(doc, {
     margin: { top: TOP, bottom: 18, left: M, right: M },
@@ -743,7 +750,7 @@ export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatement
       day(r.date),
       t(`${kind(r)}${r.dueDate ? ` (due ${day(r.dueDate)})` : ''}\n${describeSource(r)}`),
       money(r.amount),
-      r.kind === 'payment' ? (r.splitKnown ? money(r.principal) : '?') : '',
+      r.kind === 'payment' ? (r.principalConfirmed ? money(r.principal) : '?') : '',
       r.kind === 'payment' ? (r.interest != null ? money(r.interest) : '?') : '',
       r.kind === 'payment' ? (r.fees != null ? money(r.fees) : '?') : '',
       money(r.balanceAfter),

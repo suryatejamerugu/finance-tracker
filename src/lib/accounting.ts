@@ -67,6 +67,14 @@
  *    repayment from its account, so linking never duplicates cash out;
  *  - a disbursement (transfer out of the loan) raises what is owed; it is
  *    cash in only when it lands in a tracked cash account, never income.
+ * PAST PAYMENTS (loanEvents of type 'payment' and 'link', see types.ts) are
+ * records on the loan only. They never move a bank account and never count
+ * as cash, spending, debt payments or budget use: a linked transaction keeps
+ * the effect it already has, and a hand-entered past payment has none. The
+ * one thing either can do is lower the loan's principal, and only when the
+ * user marked it as not yet reflected in the balance ('balance') and its
+ * principal is known. That applies whatever its date, because the user said
+ * the opening balance doesn't include it.
  * CROSS-CURRENCY transfers (toAmount set, accounts in different currencies)
  * become two movements, one per currency: the source leg carries the money
  * that left (cash out, transfer fees as spending, budget use) and the
@@ -85,6 +93,8 @@ import type {
   IncomeCategory,
   IncomeTreatment,
   ISOMonth,
+  Loan,
+  LoanEvent,
   Transfer,
   TransferKind,
 } from '../types';
@@ -165,6 +175,7 @@ export type MovementKind =
   | 'transfer_in'
   | 'loan_proceeds'
   | 'credit_limit'
+  | 'past_payment'
   | TransferKind;
 
 export const MOVEMENT_LABELS: Record<MovementKind, string> = {
@@ -181,6 +192,7 @@ export const MOVEMENT_LABELS: Record<MovementKind, string> = {
   transfer_in: 'Transfer in',
   loan_proceeds: 'Loan proceeds',
   credit_limit: 'Credit limit change',
+  past_payment: 'Past loan payment',
   transfer: 'Transfer',
   card_payment: 'Card payment',
   loan_repayment: 'Loan repayment',
@@ -237,7 +249,7 @@ export const CATEGORY_KIND_LABELS: Record<CategoryKind, string> = {
 
 export interface Movement {
   id: string;
-  table: 'expenses' | 'incomes' | 'transfers';
+  table: 'expenses' | 'incomes' | 'transfers' | 'loanEvents';
   kind: MovementKind;
   date: string;
   month: ISOMonth;
@@ -274,7 +286,53 @@ export interface LedgerInput {
   expenses: Expense[];
   incomes: Income[];
   transfers: Transfer[];
+  /** Optional: loan profiles and their past-payment records (see PAST PAYMENTS above). */
+  loans?: Loan[];
+  loanEvents?: LoanEvent[];
 }
+
+/* ------------------------------ Past payments ----------------------------- */
+
+export interface PaymentParts {
+  amount: Cents;
+  /** Each part, or null when not known. */
+  principal: Cents | null;
+  interest: Cents | null;
+  fees: Cents | null;
+  /** The part of the payment not assigned to principal, interest or fees. */
+  unallocated: Cents;
+}
+
+/**
+ * The split of a payment from whatever parts are known. When exactly one
+ * part is missing it is what remains; otherwise unknown parts stay unknown
+ * (never zero, never "all principal") and are counted as unallocated.
+ */
+export function paymentParts(amount: Cents, principal: Cents | null | undefined, interest: Cents | null | undefined, fees: Cents | null | undefined): PaymentParts {
+  let p = principal ?? null;
+  let i = interest ?? null;
+  let f = fees ?? null;
+  const missing = [p, i, f].filter((v) => v == null).length;
+  const known = (p ?? 0) + (i ?? 0) + (f ?? 0);
+  const rest = amount - known;
+  if (missing === 1 && rest >= 0) {
+    if (p == null) p = rest;
+    else if (i == null) i = rest;
+    else f = rest;
+  }
+  return { amount, principal: p, interest: i, fees: f, unallocated: Math.max(0, amount - (p ?? 0) - (i ?? 0) - (f ?? 0)) };
+}
+
+/** Whether a past payment is already in the opening balance, or lowers what is owed. */
+export function reflectedOf(ev: Pick<LoanEvent, 'reflected' | 'date'>, account: Pick<Account, 'openingDate'> | null | undefined): 'opening' | 'balance' {
+  if (ev.reflected) return ev.reflected;
+  return account?.openingDate && ev.date <= account.openingDate ? 'opening' : 'balance';
+}
+
+export const isPastPayment = (ev: Pick<LoanEvent, 'type'>) => ev.type === 'payment' || ev.type === 'link';
+
+/** The stable id of the link between a transaction and a loan: one per transaction, on every device. */
+export const linkId = (table: 'expenses' | 'transfers', txId: string) => `link_${table}_${txId}`;
 
 /** id → canonical id, following `mergedInto` chains (cycle-safe). */
 export function aliasMap(rows: Array<{ id: string; mergedInto?: string | null }>): Map<string, string> {
@@ -523,6 +581,28 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
     }
     if (m.categoryId) m.budget = t.amount;
     out.push({ ...m, kind, currency });
+  }
+
+  // Past payments: only the loan can move, and only when not already in its opening balance.
+  if (input.loanEvents?.length) {
+    const liveLoans = new Map((input.loans ?? []).filter((l) => !l.deleted).map((l) => [l.id, l]));
+    const liveTx = (table: 'expenses' | 'transfers', id: string) => {
+      const rows: Array<{ id: string; deleted: boolean }> = table === 'expenses' ? input.expenses : input.transfers;
+      return rows.some((r) => r.id === id && !r.deleted);
+    };
+    for (const ev of input.loanEvents) {
+      if (ev.deleted || !isPastPayment(ev) || !(ev.amount && ev.amount > 0)) continue;
+      const loan = liveLoans.get(ev.loanId);
+      const account = loan ? accountById.get(loan.accountId) : null;
+      if (!loan || !account || account.deleted) continue;
+      if (ev.type === 'link' && (!ev.txTable || !ev.txId || !liveTx(ev.txTable, ev.txId))) continue;
+      if (reflectedOf(ev, account) !== 'balance') continue;
+      const parts = paymentParts(ev.amount, ev.principal, ev.interest, ev.fees);
+      if (parts.principal == null || parts.principal <= 0) continue;
+      const m = base({ id: ev.id, date: ev.date, amount: ev.amount }, 'loanEvents');
+      m.effects.push([account.id, parts.principal]);
+      out.push({ ...m, kind: 'past_payment', currency: account.currency });
+    }
   }
 
   return out;

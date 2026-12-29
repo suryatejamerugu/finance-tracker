@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CalendarDays, CheckCircle2, Info, Pencil, RotateCcw, Search, Trash2, Unlink } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, CalendarDays, CheckCircle2, HandCoins, History, Info, Link2, Pencil, RotateCcw, Search, Trash2, Unlink } from 'lucide-react';
 import {
   CONVENTION_LABELS,
   EMPTY_SCENARIO,
+  ledgerStatus,
   PAYER_TERMS_LABELS,
   PAYMENT_TYPE_LABELS,
   principalOn,
@@ -13,11 +14,12 @@ import {
   type LoanSummary,
   type Scenario,
 } from '../../lib/loans';
-import { addTermsChange, deleteLoanEvent, reconcileLoan, rescheduleOccurrence, setPaymentSplit, unlinkExpense } from '../../lib/loanStore';
+import { addTermsChange, deleteLoanEvent, reconcileLoan, removePastPayment, rescheduleOccurrence, setPaymentSplit, unlinkBatch, unlinkExpense } from '../../lib/loanStore';
+import { LinkOneDialog, LinkTransactionsSheet, MovePaymentDialog, PastPaymentSheet } from './PastPayments';
 import { setOccurrenceSkipped, setTransferReversed, softDelete } from '../../lib/store';
 import { FREQUENCY_LABELS } from '../../lib/recurrence';
 import { parseAmount, todayISO } from '../../lib/money';
-import { centsToInput, dateLabel, downloadText, ErrorText, EstimateTag, Field, FIELD, MoneyInput, optionalCents, PRIMARY, SECONDARY, SMALL, type LoanUIData } from './shared';
+import { centsToInput, dateLabel, downloadText, ErrorText, EstimateTag, Field, FIELD, FIELD_AUTO, MoneyInput, optionalCents, PRIMARY, SECONDARY, SMALL, type LoanUIData } from './shared';
 import { RateChart, ScenarioChart } from './LoanCharts';
 
 type Money = (c: number) => string;
@@ -48,23 +50,53 @@ function sourceLabel(r: LoanLedgerRow, data: LoanUIData): string {
   if (r.source === 'third_party') return `Paid by ${r.payer || 'someone else'}${r.payerTerms ? ` (${PAYER_TERMS_LABELS[r.payerTerms].toLowerCase()})` : ''}`;
   if (r.source === 'untracked') return 'Account not tracked here';
   const name = data.accounts.find((a) => a.id === r.sourceAccountId)?.name ?? 'Account';
+  if (r.record === 'manual') return `${name} (for the record)`;
   return r.source === 'linked' ? `${name} (linked)` : name;
 }
 
 function statusOf(r: LoanLedgerRow): { label: string; tone: string } {
-  if (r.beforeOpening) return { label: 'In opening balance', tone: 'text-faint' };
-  if (r.reversed) return { label: 'Reversed', tone: 'text-faint line-through' };
-  if (r.kind === 'payment' && !r.splitKnown) return { label: 'Needs split', tone: 'text-amber' };
-  return { label: 'Recorded', tone: 'text-under' };
+  const label = ledgerStatus(r);
+  if (r.txMissing) return { label, tone: 'text-over' };
+  if (r.reversed) return { label, tone: 'text-faint line-through' };
+  if (label === 'Needs split' || label === 'Needs principal' || label.includes('split not known')) return { label, tone: 'text-amber' };
+  if (label === 'In opening balance') return { label, tone: 'text-faint' };
+  return { label, tone: 'text-under' };
 }
 
-export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }: { s: LoanSummary; data: LoanUIData; locale: string; money: Money; onEditPayment: (id: string) => void; onChanged: () => void }) {
+const RECORD_FILTERS = { all: 'All entries', ledger: 'Logged here', manual: 'Entered by hand', link: 'Linked' } as const;
+
+export function HistoryTab({
+  s,
+  summaries,
+  data,
+  locale,
+  money,
+  onPay,
+  onEditPayment,
+  onChanged,
+}: {
+  s: LoanSummary;
+  summaries: LoanSummary[];
+  data: LoanUIData;
+  locale: string;
+  money: Money;
+  onPay: () => void;
+  onEditPayment: (id: string) => void;
+  onChanged: () => void;
+}) {
   const [query, setQuery] = useState('');
   const [period, setPeriod] = useState('all');
+  const [record, setRecord] = useState<keyof typeof RECORD_FILTERS>('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [splitting, setSplitting] = useState<LoanLedgerRow | null>(null);
+  const [past, setPast] = useState<{ row: LoanLedgerRow | null } | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [editLink, setEditLink] = useState<LoanLedgerRow | null>(null);
+  const [moving, setMoving] = useState<LoanLedgerRow | null>(null);
+  const [linked, setLinked] = useState<{ batch: string; count: number } | null>(null);
   const { error, run } = useRunner(onChanged);
+  const L = s.lifetime;
 
   const years = [...new Set(s.ledger.map((r) => r.date.slice(0, 4)))].sort().reverse();
   const rows = useMemo(() => {
@@ -75,17 +107,28 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
         if (period === 'month' && r.date.slice(0, 7) !== thisMonth) return false;
         if (/^\d{4}$/.test(period) && !r.date.startsWith(period)) return false;
         if (period === 'range' && ((from && r.date < from) || (to && r.date > to))) return false;
+        if (record !== 'all' && r.record !== record) return false;
         if (!q) return true;
         return [r.name, r.note, r.reference, r.payer, r.recipient, sourceLabel(r, data)].some((v) => v.toLowerCase().includes(q)) || (r.amount / 100).toFixed(2).includes(q);
       })
       .reverse();
-  }, [s.ledger, query, period, from, to, data]);
+  }, [s.ledger, query, period, from, to, record, data]);
 
   function exportCsv() {
     downloadText(`${s.account.name.replace(/[^\p{L}\p{N}]+/gu, '-')}-history.csv`, statementCsv(s, [...rows].reverse()), 'text/csv');
   }
 
   async function remove(r: LoanLedgerRow) {
+    if (r.record === 'link') {
+      if (!window.confirm(`Unlink “${r.name}” from this loan? The transaction stays exactly as it is in your accounts and history.${r.beforeOpening ? '' : ` The principal owed goes back up by ${money(-r.change)}.`}`)) return;
+      await run(() => removePastPayment(r.id));
+      return;
+    }
+    if (r.record === 'manual') {
+      if (!window.confirm(`Delete this historical payment of ${money(r.amount)} on ${dateLabel(r.date, locale, true)}? No account balance changes.${r.beforeOpening ? '' : ` The principal owed goes back up by ${money(-r.change)}.`} You can undo right after.`)) return;
+      await run(() => removePastPayment(r.id));
+      return;
+    }
     const what = r.kind === 'payment' ? 'payment' : r.kind === 'disbursement' ? 'disbursement' : 'entry';
     if (!window.confirm(`Delete this ${what} of ${money(r.amount)} on ${dateLabel(r.date, locale, true)}? Balances are recalculated without it. You can undo right after.`)) return;
     await run(() => softDelete(r.table, r.id));
@@ -93,12 +136,66 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
 
   return (
     <div className="space-y-3 pt-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onPay} className={`${PRIMARY} inline-flex items-center gap-1.5 py-1.5 text-[12.5px]`}>
+          <HandCoins size={14} aria-hidden="true" /> Log payment
+        </button>
+        <button type="button" onClick={() => setPast({ row: null })} className={SMALL}>
+          <History size={13} aria-hidden="true" /> Add historical payment
+        </button>
+        <button type="button" onClick={() => setLinking(true)} className={SMALL}>
+          <Link2 size={13} aria-hidden="true" /> Link existing transactions
+        </button>
+      </div>
+
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-2xl border border-rule p-3 text-[12px] sm:grid-cols-4" aria-label="Payment totals">
+        {s.account.openingDate && (
+          <>
+            <Stat label={`Recorded before ${dateLabel(s.account.openingDate, locale, true)}`} value={money(L.before.paid)} hint={`${L.before.payments} ${L.before.payments === 1 ? 'payment' : 'payments'}`} />
+            <Stat label="Since tracking started" value={money(L.since.paid)} hint={`${L.since.payments} ${L.since.payments === 1 ? 'payment' : 'payments'}`} />
+          </>
+        )}
+        <Stat label="Principal repaid (recorded)" value={money(L.all.principal)} />
+        <Stat label="Interest paid (recorded)" value={money(L.all.interest)} />
+        <Stat label="Fees paid (recorded)" value={money(L.all.fees)} />
+        <Stat label="Not assigned yet" value={money(L.all.unallocated)} hint={L.all.unallocatedCount ? `${L.all.unallocatedCount} ${L.all.unallocatedCount === 1 ? 'payment' : 'payments'}` : undefined} tone={L.all.unallocated ? 'text-amber' : undefined} />
+        <Stat label="Principal owed now" value={money(Math.max(0, s.outstanding))} />
+        {!s.account.openingDate && <Stat label="Total recorded" value={money(L.all.paid)} hint={`${L.all.payments} ${L.all.payments === 1 ? 'payment' : 'payments'}`} />}
+      </dl>
+      <p className="-mt-1 text-[11.5px] text-faint">Totals cover only payments recorded, entered or linked here. Earlier payments you haven’t added aren’t estimated.</p>
+      {linked && (
+        <p role="status" className="flex items-center gap-2 rounded-xl bg-under-soft px-3 py-2 text-[12.5px] text-ink">
+          <CheckCircle2 size={14} className="text-under" aria-hidden="true" />
+          <span className="flex-1">
+            Linked {linked.count} {linked.count === 1 ? 'transaction' : 'transactions'}. Your accounts didn’t change.
+          </span>
+          <button
+            type="button"
+            className="font-medium underline"
+            onClick={() =>
+              void run(async () => {
+                await unlinkBatch(linked.batch);
+                setLinked(null);
+              })
+            }
+          >
+            Undo
+          </button>
+        </p>
+      )}
+      {L.missing > 0 && (
+        <p className="flex gap-2 rounded-xl bg-over-soft px-3 py-2 text-[12px] text-over">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+          {L.missing} linked {L.missing === 1 ? 'transaction was' : 'transactions were'} deleted, so {L.missing === 1 ? 'it no longer counts' : 'they no longer count'}. Restore the transaction or unlink it here.
+        </p>
+      )}
+
       <div className="flex flex-wrap items-end gap-2">
         <label className="relative min-w-[180px] flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" aria-hidden="true" />
           <input className={`${FIELD} pl-8 text-[13.5px]`} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search payments" aria-label="Search payments" />
         </label>
-        <select className={`${FIELD} w-auto text-[13.5px]`} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Period">
+        <select className={`${FIELD_AUTO} text-[13.5px]`} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Period">
           <option value="all">All dates</option>
           <option value="month">This month</option>
           {years.map((y) => (
@@ -108,10 +205,17 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
           ))}
           <option value="range">Date range…</option>
         </select>
+        <select className={`${FIELD_AUTO} text-[13.5px]`} value={record} onChange={(e) => setRecord(e.target.value as keyof typeof RECORD_FILTERS)} aria-label="Show">
+          {Object.entries(RECORD_FILTERS).map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
         {period === 'range' && (
           <>
-            <input type="date" className={`${FIELD} w-auto text-[13.5px]`} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-            <input type="date" className={`${FIELD} w-auto text-[13.5px]`} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+            <input type="date" className={`${FIELD_AUTO} text-[13.5px]`} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+            <input type="date" className={`${FIELD_AUTO} text-[13.5px]`} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
           </>
         )}
         <button type="button" onClick={exportCsv} className={SMALL}>
@@ -121,7 +225,7 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
       <ErrorText>{error}</ErrorText>
 
       {rows.length === 0 ? (
-        <p className="py-10 text-center text-[13px] text-faint">{s.ledger.length ? 'Nothing matches.' : 'No payments or disbursements yet.'}</p>
+        <p className="py-10 text-center text-[13px] text-faint">{s.ledger.length ? 'Nothing matches.' : 'No payments yet. Log one, add an older payment by hand, or link transactions you already recorded.'}</p>
       ) : (
         <div className="-mx-1 overflow-x-auto" tabIndex={0} role="region" aria-label="Loan payment history">
           <table className="w-full min-w-[860px] text-[12.5px]">
@@ -151,16 +255,20 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
                     <td className="num whitespace-nowrap px-2 py-2 text-muted">{dateLabel(r.date, locale, true)}</td>
                     <td className="num whitespace-nowrap px-2 py-2 text-faint">{r.dueDate ? dateLabel(r.dueDate, locale) : ''}</td>
                     <td className="px-2 py-2">
-                      <span className="block text-ink">{r.kind === 'payment' && r.paymentType ? PAYMENT_TYPE_LABELS[r.paymentType] : KIND_LABEL[r.kind]}</span>
-                      <span className="block max-w-[200px] truncate text-[11px] text-faint" title={[r.name, r.note].filter(Boolean).join(' · ')}>
-                        {r.note || r.reference || r.name}
+                      <span className="block text-ink">
+                        {r.kind === 'payment' && r.paymentType ? PAYMENT_TYPE_LABELS[r.paymentType] : KIND_LABEL[r.kind]}
+                        {r.record === 'manual' && <span className="ml-1 rounded-full bg-raised px-1.5 py-px text-[10px] text-muted">Historical</span>}
+                        {r.record === 'link' && <span className="ml-1 rounded-full bg-brand-soft px-1.5 py-px text-[10px] text-brand">Linked</span>}
+                      </span>
+                      <span className="block max-w-[200px] truncate text-[11px] text-faint" title={[r.name, r.note, r.reference].filter(Boolean).join(' · ')}>
+                        {[r.note, r.reference].filter(Boolean).join(' · ') || r.name}
                       </span>
                     </td>
                     <td className="num whitespace-nowrap px-2 py-2 text-right text-ink">
                       {money(r.amount)}
                       {r.sourceAmount != null && r.sourceCurrency && <span className="block text-[11px] text-faint">sent {(r.sourceAmount / 100).toFixed(2)} {r.sourceCurrency}</span>}
                     </td>
-                    <td className="num whitespace-nowrap px-2 py-2 text-right text-muted">{r.kind === 'payment' && r.splitKnown ? money(r.principal ?? 0) : r.kind === 'payment' ? '?' : ''}</td>
+                    <td className="num whitespace-nowrap px-2 py-2 text-right text-muted">{r.kind === 'payment' && r.principalConfirmed ? money(r.principal ?? 0) : r.kind === 'payment' ? '?' : ''}</td>
                     <td className="num whitespace-nowrap px-2 py-2 text-right text-muted">{r.interest != null ? money(r.interest) : r.kind === 'payment' ? '?' : ''}</td>
                     <td className="num whitespace-nowrap px-2 py-2 text-right text-muted">{r.fees != null ? money(r.fees) : r.kind === 'payment' ? '?' : ''}</td>
                     <td className="max-w-[170px] truncate px-2 py-2 text-muted" title={sourceLabel(r, data)}>
@@ -169,6 +277,26 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
                     <td className="num whitespace-nowrap px-2 py-2 text-right text-ink">{r.balanceAfter != null ? money(r.balanceAfter) : ''}</td>
                     <td className={`whitespace-nowrap px-2 py-2 ${st.tone}`}>{st.label}</td>
                     <td className="whitespace-nowrap px-1 py-1.5 text-right">
+                      {r.record !== 'ledger' ? (
+                        <>
+                          <IconBtn label={r.record === 'link' ? 'Edit link' : 'Edit historical payment'} onClick={() => (r.record === 'link' ? setEditLink(r) : setPast({ row: r }))}>
+                            <Pencil size={13} />
+                          </IconBtn>
+                          <IconBtn label="Move to another loan" onClick={() => setMoving(r)}>
+                            <ArrowRightLeft size={13} />
+                          </IconBtn>
+                          {r.record === 'link' ? (
+                            <IconBtn label="Unlink (the transaction stays)" onClick={() => void remove(r)}>
+                              <Unlink size={13} />
+                            </IconBtn>
+                          ) : (
+                            <IconBtn label="Delete" danger onClick={() => void remove(r)}>
+                              <Trash2 size={13} />
+                            </IconBtn>
+                          )}
+                        </>
+                      ) : (
+                      <>
                       {r.kind === 'payment' && !r.splitKnown && (
                         <button type="button" onClick={() => setSplitting(r)} className="rounded-full border border-amber/50 px-2 py-0.5 text-[11px] text-amber">
                           Add split
@@ -199,6 +327,8 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
                           <Trash2 size={13} />
                         </IconBtn>
                       )}
+                      </>
+                      )}
                     </td>
                   </tr>
                 );
@@ -208,6 +338,36 @@ export function HistoryTab({ s, data, locale, money, onEditPayment, onChanged }:
         </div>
       )}
       {splitting && <SplitEditor row={splitting} currency={s.currency} money={money} onClose={() => setSplitting(null)} onSaved={onChanged} />}
+      {past && <PastPaymentSheet s={s} data={data} money={money} locale={locale} editing={past.row} onClose={() => setPast(null)} onSaved={onChanged} />}
+      {linking && (
+        <LinkTransactionsSheet
+          s={s}
+          data={data}
+          money={money}
+          locale={locale}
+          onClose={() => setLinking(false)}
+          onLinked={(batch, count) => {
+            setLinked({ batch, count });
+            onChanged();
+          }}
+        />
+      )}
+      {editLink && editLink.txTable && editLink.txId && (
+        <LinkOneDialog summaries={summaries} data={data} money={(c) => money(c)} txTable={editLink.txTable} txId={editLink.txId} loanId={s.loan.id} locale={locale} onClose={() => setEditLink(null)} onSaved={onChanged} />
+      )}
+      {moving && <MovePaymentDialog s={s} summaries={summaries} row={moving} onClose={() => setMoving(null)} onSaved={onChanged} />}
+    </div>
+  );
+}
+
+function Stat({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="truncate text-faint" title={label}>
+        {label}
+      </dt>
+      <dd className={`num text-[14px] font-medium ${tone ?? 'text-ink'}`}>{value}</dd>
+      {hint && <dd className="text-[11px] text-faint">{hint}</dd>}
     </div>
   );
 }

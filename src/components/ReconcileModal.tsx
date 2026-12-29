@@ -29,16 +29,18 @@ export function ReconcileModal({
   onSaved: () => void;
 }) {
   const data = useLiveQuery(async () => {
-    const [accounts, categories, incomeCategories, expenses, incomes, transfers, settings] = await Promise.all([
+    const [accounts, categories, incomeCategories, expenses, incomes, transfers, loans, loanEvents, settings] = await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
       db.incomeCategories.toArray(),
       db.expenses.toArray(),
       db.incomes.toArray(),
       db.transfers.toArray(),
+      db.loans.toArray(),
+      db.loanEvents.toArray(),
       db.settings.get('settings'),
     ]);
-    return { accounts, categories, incomeCategories, expenses, incomes, transfers, settings: settings ?? DEFAULT_SETTINGS };
+    return { accounts, categories, incomeCategories, expenses, incomes, transfers, loans, loanEvents, settings: settings ?? DEFAULT_SETTINGS };
   }, []);
 
   const [accountId, setAccountId] = useState(initialAccountId ?? '');

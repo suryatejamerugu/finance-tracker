@@ -6,7 +6,7 @@ import { Sheet } from '../Sheet';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { centsToInput, ErrorText, Field, FIELD, MoneyInput, optionalCents, PRIMARY, SECONDARY, type LoanUIData } from './shared';
 
-function Dialog({ title, intro, onClose, onSubmit, submit, children }: { title: string; intro?: ReactNode; onClose: () => void; onSubmit: () => Promise<void>; submit: string; children: ReactNode }) {
+export function Dialog({ title, intro, onClose, onSubmit, submit, children }: { title: string; intro?: ReactNode; onClose: () => void; onSubmit: () => Promise<void>; submit: string; children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (

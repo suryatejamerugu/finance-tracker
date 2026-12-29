@@ -33,6 +33,7 @@ import type {
   RecurringEntry,
   Transfer,
 } from '../types';
+import { isPastPayment, paymentParts, reflectedOf } from './accounting';
 import { addDays, dayNumber, effectiveDue, indexLogged, isoDate, lastDayOf, occurrencesBetween, occurrenceState, stepMonths } from './recurrence';
 
 /* --------------------------------- Labels --------------------------------- */
@@ -315,7 +316,13 @@ export type PaymentSource = 'tracked' | 'untracked' | 'third_party' | 'linked' |
 
 export interface LoanLedgerRow {
   key: string;
-  table: 'expenses' | 'incomes' | 'transfers';
+  table: 'expenses' | 'incomes' | 'transfers' | 'loanEvents';
+  /**
+   * Where the row comes from: 'ledger' a transaction on the loan account (or a
+   * legacy linked expense), 'manual' a past payment entered by hand, 'link' an
+   * existing transaction recorded as this loan's payment.
+   */
+  record: 'ledger' | 'manual' | 'link';
   id: string;
   kind: LedgerRowKind;
   date: ISODate;
@@ -327,8 +334,22 @@ export interface LoanLedgerRow {
   principal: Cents | null;
   interest: Cents | null;
   fees: Cents | null;
-  /** Payments only: interest and fees were recorded (zero counts as recorded). */
+  /** Payments only: the whole payment is assigned to principal, interest and fees (zero counts as recorded). */
   splitKnown: boolean;
+  /** Payments only: the principal part is known (recorded, or the only part left). */
+  principalConfirmed: boolean;
+  /** Payments only: the part not assigned to principal, interest or fees. */
+  unallocated: Cents;
+  /** Dated on or before the opening balance date (before tracking started). */
+  historical: boolean;
+  /** Past payments (manual / link): whether it is in the opening balance or lowered what is owed. */
+  reflected: 'opening' | 'balance' | null;
+  /** Links: the original transaction, the part of it used here (its currency), and whether it still exists. */
+  txTable: 'expenses' | 'transfers' | null;
+  txId: string | null;
+  allocated: Cents | null;
+  txMissing: boolean;
+  batch: string | null;
   source: PaymentSource;
   /** The paying account, or for third-party payments who paid. */
   sourceAccountId: string | null;
@@ -340,9 +361,13 @@ export interface LoanLedgerRow {
   fxFee: Cents | null;
   fxRate: number | null;
   reversed: boolean;
-  /** Dated on or before the opening balance date: already included in it, so it doesn't move the tracked balance. */
+  /**
+   * The row doesn't move the tracked balance: dated on or before the opening
+   * balance date (already included in it), or a past payment marked as in the
+   * opening balance, or a past payment whose principal isn't known.
+   */
   beforeOpening: boolean;
-  /** Principal owed right after this row (tracked rows only). */
+  /** Principal owed right after this row (tracked rows after the opening date only). */
   balanceAfter: Cents | null;
   /** How the row changed what is owed (negative pays it down). 0 for reversed and pre-opening rows. */
   change: Cents;
@@ -367,16 +392,26 @@ export interface LedgerData {
  * equals the account balance it computes), so the history can never
  * disagree with the wallet.
  */
-export function loanLedger(account: Account, data: LedgerData): LoanLedgerRow[] {
+export function loanLedger(account: Account, data: LedgerData, events: LoanEvent[] = []): LoanLedgerRow[] {
   const accounts = new Map(data.accounts.map((a) => [a.id, a]));
   const opening = account.openingDate ?? null;
   const rows: LoanLedgerRow[] = [];
   const blank = {
+    record: 'ledger' as LoanLedgerRow['record'],
     dueDate: null,
     principal: null,
     interest: null,
     fees: null,
     splitKnown: true,
+    principalConfirmed: true,
+    unallocated: 0,
+    historical: false,
+    reflected: null,
+    txTable: null,
+    txId: null,
+    allocated: null,
+    txMissing: false,
+    batch: null,
     source: 'loan' as PaymentSource,
     sourceAccountId: null,
     payer: '',
@@ -419,6 +454,8 @@ export function loanLedger(account: Account, data: LedgerData): LoanLedgerRow[] 
         interest: isRepayment ? (t.interest ?? null) : 0,
         fees: isRepayment ? (t.fees ?? null) : 0,
         splitKnown,
+        principalConfirmed: splitKnown,
+        unallocated: splitKnown ? 0 : amount,
         source: t.fromAccountId ? 'tracked' : t.funding === 'third_party' ? 'third_party' : 'untracked',
         sourceAccountId: t.fromAccountId,
         payer: t.payer ?? '',
@@ -496,6 +533,8 @@ export function loanLedger(account: Account, data: LedgerData): LoanLedgerRow[] 
         interest: e.interest ?? null,
         fees: e.fees ?? null,
         splitKnown,
+        principalConfirmed: splitKnown,
+        unallocated: splitKnown ? 0 : e.amount,
         source: 'linked',
         sourceAccountId: e.accountId,
         beforeOpening: before(e.date),
@@ -524,9 +563,64 @@ export function loanLedger(account: Account, data: LedgerData): LoanLedgerRow[] 
     });
   }
 
+  // Past payments entered by hand or linked from an existing transaction.
+  const expenseById = new Map(data.expenses.map((e) => [e.id, e]));
+  const transferById = new Map(data.transfers.map((t) => [t.id, t]));
+  for (const ev of events) {
+    if (ev.deleted || !isPastPayment(ev) || !(ev.amount && ev.amount > 0)) continue;
+    const parts = paymentParts(ev.amount, ev.principal, ev.interest, ev.fees);
+    const reflected = reflectedOf(ev, account);
+    let tx: Expense | Transfer | null = null;
+    let txAccountId: string | null = null;
+    if (ev.type === 'link' && ev.txTable && ev.txId) {
+      tx = ev.txTable === 'expenses' ? (expenseById.get(ev.txId) ?? null) : (transferById.get(ev.txId) ?? null);
+      if (tx?.deleted) tx = null;
+      txAccountId = tx ? (ev.txTable === 'expenses' ? (tx as Expense).accountId : (tx as Transfer).fromAccountId) : null;
+    }
+    const txMissing = ev.type === 'link' && !tx;
+    const moves = reflected === 'balance' && parts.principal != null && parts.principal > 0 && !txMissing;
+    const date = tx ? tx.date : ev.date;
+    rows.push({
+      ...blank,
+      key: `loanEvents:${ev.id}`,
+      table: 'loanEvents',
+      id: ev.id,
+      record: ev.type === 'link' ? 'link' : 'manual',
+      kind: 'payment',
+      date,
+      name: tx ? tx.name : ev.note || `${account.name} payment`,
+      amount: ev.amount,
+      principal: parts.principal,
+      interest: parts.interest,
+      fees: parts.fees,
+      splitKnown: parts.unallocated === 0,
+      principalConfirmed: parts.principal != null,
+      unallocated: parts.unallocated,
+      reflected,
+      source: ev.type === 'link' ? 'linked' : ev.source === 'third_party' ? 'third_party' : ev.source === 'tracked' ? 'tracked' : 'untracked',
+      sourceAccountId: ev.type === 'link' ? txAccountId : (ev.sourceAccountId ?? null),
+      payer: ev.payer ?? '',
+      sourceAmount: ev.sourceAmount ?? null,
+      sourceCurrency: ev.sourceCurrency ?? null,
+      fxFee: ev.fxFee ?? null,
+      fxRate: ev.fxRate ?? null,
+      txTable: ev.txTable ?? null,
+      txId: ev.txId ?? null,
+      allocated: ev.allocated ?? null,
+      txMissing,
+      batch: ev.batch ?? null,
+      beforeOpening: !moves,
+      change: moves ? -(parts.principal as Cents) : 0,
+      note: ev.type === 'link' ? ev.note : '',
+      reference: ev.reference ?? '',
+      updatedAt: ev.updatedAt,
+    });
+  }
+
   rows.sort((a, b) => a.date.localeCompare(b.date) || a.updatedAt - b.updatedAt || a.key.localeCompare(b.key));
   let owed = -account.initialAmount;
   for (const r of rows) {
+    r.historical = !!opening && r.date <= opening;
     if (r.beforeOpening) {
       r.change = 0;
       continue;
@@ -537,9 +631,39 @@ export function loanLedger(account: Account, data: LedgerData): LoanLedgerRow[] 
       continue;
     }
     owed += r.change;
-    r.balanceAfter = owed;
+    // A past payment dated before tracking started lowers what is owed now, but the
+    // balance on its own date isn't known, so none is shown for it.
+    r.balanceAfter = r.historical ? null : owed;
   }
   return rows;
+}
+
+/** What a set of payment rows adds up to. paid = principal + interest + fees + unallocated. */
+export interface PaymentStats {
+  payments: number;
+  paid: Cents;
+  principal: Cents;
+  interest: Cents;
+  fees: Cents;
+  unallocated: Cents;
+  /** Payments with some part not assigned. */
+  unallocatedCount: number;
+}
+
+export function paymentStats(rows: LoanLedgerRow[]): PaymentStats {
+  const s: PaymentStats = { payments: 0, paid: 0, principal: 0, interest: 0, fees: 0, unallocated: 0, unallocatedCount: 0 };
+  for (const r of rows) {
+    if (r.kind !== 'payment' || r.reversed || r.txMissing) continue;
+    s.payments++;
+    s.paid += r.amount;
+    if (r.principalConfirmed) s.principal += r.principal ?? 0;
+    s.interest += r.interest ?? 0;
+    s.fees += r.fees ?? 0;
+    const un = r.principalConfirmed ? r.unallocated : r.amount - (r.interest ?? 0) - (r.fees ?? 0);
+    s.unallocated += Math.max(0, un);
+    if (un > 0) s.unallocatedCount++;
+  }
+  return s;
 }
 
 /* ------------------------------ Loan summary ------------------------------ */
@@ -569,6 +693,13 @@ export interface LoanSummary {
   unconfirmed: { count: number; amount: Cents };
   /** Disbursed principal: borrowed before tracking (if known) plus disbursements since. Null when unknown. */
   disbursed: Cents | null;
+  /**
+   * Every recorded payment, including past payments entered or linked, split
+   * by date: on or before the opening balance date, and since. Only what is
+   * recorded here; never an estimate of payments that weren't recorded.
+   */
+  lifetime: { before: PaymentStats; since: PaymentStats; all: PaymentStats; added: number; missing: number };
+  /** Rows that moved the tracked balance. */
   tracked: {
     payments: number;
     paid: Cents;
@@ -634,9 +765,18 @@ export function summarizeLoan(
   const account = data.accounts.find((a) => a.id === loan.accountId);
   if (!account) return null;
   const events = data.loanEvents.filter((e) => e.loanId === loan.id && !e.deleted);
-  const ledger = loanLedger(account, data);
+  const ledger = loanLedger(account, data, events);
   const tracked = ledger.filter((r) => !r.beforeOpening && !r.reversed);
-  const outstanding = ledger.length && tracked.length ? (tracked[tracked.length - 1].balanceAfter as Cents) : -account.initialAmount;
+  const outstanding = ledger.reduce((owed, r) => owed + r.change, -account.initialAmount);
+  const payments = ledger.filter((r) => r.kind === 'payment');
+  const lifetime = {
+    before: paymentStats(payments.filter((r) => r.historical)),
+    since: paymentStats(payments.filter((r) => !r.historical)),
+    all: paymentStats(payments),
+    /** Past payments entered by hand or linked. */
+    added: payments.filter((r) => r.record !== 'ledger' && !r.txMissing).length,
+    missing: payments.filter((r) => r.txMissing).length,
+  };
 
   const t = { payments: 0, paid: 0, principal: 0, interest: 0, fees: 0, paidByOthers: 0, charged: 0, disbursements: 0 };
   const unconfirmed = { count: 0, amount: 0 };
@@ -648,7 +788,7 @@ export function summarizeLoan(
       t.interest += r.interest ?? 0;
       t.fees += r.fees ?? 0;
       if (r.source === 'third_party') t.paidByOthers += r.amount;
-      if (!r.splitKnown) {
+      if (!r.principalConfirmed) {
         unconfirmed.count++;
         unconfirmed.amount += r.amount;
       }
@@ -729,7 +869,8 @@ export function summarizeLoan(
   let payoff: Projection | null = null;
   let payoffNote = '';
   const rateNow = rateOn(rates, today);
-  const lastActivity = tracked.length ? tracked[tracked.length - 1].date : (account.openingDate ?? loan.startDate ?? null);
+  const recent = tracked.filter((r) => !r.historical);
+  const lastActivity = recent.length ? recent[recent.length - 1].date : (account.openingDate ?? loan.startDate ?? null);
   if (outstanding <= 0) payoffNote = 'Nothing is owed.';
   else if (loan.tracking === 'manual') payoffNote = 'Estimates are off for this loan. It shows recorded and lender figures only.';
   else if (rateNow == null) payoffNote = 'Add an interest rate to estimate a payoff date.';
@@ -785,6 +926,7 @@ export function summarizeLoan(
     unconfirmed,
     disbursed,
     tracked: t,
+    lifetime,
     totalOwed,
     rate: rateNow,
     rates,
@@ -838,9 +980,9 @@ export function balanceTrend(summary: LoanSummary, months: string[]): Array<{ mo
   let owed = -summary.account.initialAmount;
   let i = 0;
   const rows = summary.ledger.filter((r) => !r.beforeOpening && !r.reversed);
-  const firstMonth = rows[0]?.date.slice(0, 7) ?? opening;
+  const firstMonth = rows.find((r) => !r.historical)?.date.slice(0, 7) ?? opening;
   return months.map((month) => {
-    while (i < rows.length && rows[i].date.slice(0, 7) <= month) owed = rows[i++].balanceAfter as Cents;
+    while (i < rows.length && rows[i].date.slice(0, 7) <= month) owed += rows[i++].change;
     if (firstMonth && month < firstMonth && (!opening || month < opening)) return { month, owed: null };
     return { month, owed };
   });
@@ -850,23 +992,37 @@ export function balanceTrend(summary: LoanSummary, months: string[]): Array<{ mo
 export function principalOn(summary: Pick<LoanSummary, 'ledger' | 'account'>, date: ISODate): Cents {
   let owed = -summary.account.initialAmount;
   for (const r of summary.ledger) {
-    if (r.beforeOpening || r.reversed || r.date > date) continue;
-    owed = r.balanceAfter as Cents;
+    if (r.date > date) continue;
+    owed += r.change;
   }
   return owed;
+}
+
+/** How a ledger row counts, in a few words: shared by the history table, CSV and PDF statements. */
+export function ledgerStatus(r: LoanLedgerRow): string {
+  if (r.txMissing) return 'Original transaction deleted';
+  if (r.reversed) return 'Reversed';
+  if (r.record !== 'ledger') {
+    if (r.reflected === 'balance') return r.principalConfirmed ? 'Lowered the balance' : 'Needs principal';
+    return r.splitKnown ? 'In opening balance' : 'In opening balance · split not known';
+  }
+  if (r.beforeOpening) return 'In opening balance';
+  if (r.kind === 'payment' && !r.splitKnown) return 'Needs split';
+  return 'Recorded';
 }
 
 /** One CSV statement of a loan's history, oldest first. Amounts in the loan's currency, two decimals. */
 export function statementCsv(summary: LoanSummary, rows: LoanLedgerRow[]): string {
   const money = (c: Cents | null) => (c == null ? '' : (c / 100).toFixed(2));
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const head = ['Date', 'Due date', 'Type', 'Description', 'Total', 'Principal', 'Interest', 'Fees', 'Paid from', 'Principal after', 'Status', 'Reference', 'Notes'];
+  const head = ['Date', 'Due date', 'Type', 'Description', 'Total', 'Principal', 'Interest', 'Fees', 'Not allocated', 'Paid from', 'Principal after', 'Status', 'Recorded as', 'Reference', 'Notes'];
   const lines = [head.join(',')];
   for (const r of rows) {
-    const status = r.beforeOpening ? 'In opening balance' : r.reversed ? 'Reversed' : r.kind === 'payment' && !r.splitKnown ? 'Needs split' : 'Recorded';
+    const status = ledgerStatus(r);
     const source = r.kind !== 'payment' ? '' : r.source === 'third_party' ? `Paid by ${r.payer || 'someone else'}` : r.source === 'untracked' ? 'Account not tracked here' : r.source === 'linked' ? 'Linked transaction' : 'Tracked account';
+    const recorded = r.record === 'manual' ? 'Past payment entered by hand' : r.record === 'link' ? 'Existing transaction linked' : 'Transaction';
     lines.push(
-      [r.date, r.dueDate ?? '', r.kind, r.name, money(r.amount), money(r.kind === 'payment' ? r.principal : null), money(r.interest), money(r.fees), source, money(r.balanceAfter), status, r.reference, r.note]
+      [r.date, r.dueDate ?? '', r.kind, r.name, money(r.amount), money(r.kind === 'payment' && r.principalConfirmed ? r.principal : null), money(r.interest), money(r.fees), r.kind === 'payment' && r.unallocated ? money(r.unallocated) : '', source, money(r.balanceAfter), status, recorded, r.reference, r.note]
         .map((v) => esc(String(v)))
         .join(','),
     );
@@ -881,15 +1037,13 @@ export function paymentsByMonth(summaries: LoanSummary[], months: string[], curr
   for (const s of summaries) {
     if (s.currency !== currency) continue;
     for (const r of s.ledger) {
-      if (r.kind !== 'payment' || r.reversed) continue;
+      if (r.kind !== 'payment' || r.reversed || r.txMissing) continue;
       const i = index.get(r.date.slice(0, 7));
       if (i == null) continue;
-      if (!r.splitKnown) out[i].unsplit += r.amount;
-      else {
-        out[i].principal += r.principal ?? 0;
-        out[i].interest += r.interest ?? 0;
-        out[i].fees += r.fees ?? 0;
-      }
+      if (r.principalConfirmed) out[i].principal += r.principal ?? 0;
+      out[i].interest += r.interest ?? 0;
+      out[i].fees += r.fees ?? 0;
+      out[i].unsplit += r.unallocated;
     }
   }
   return out;
@@ -902,10 +1056,10 @@ export function paymentsByMonth(summaries: LoanSummary[], months: string[], curr
  */
 export function suggestSplit(summary: LoanSummary, date: ISODate, amount: Cents): { interest: Cents; principal: Cents; from: ISODate } | null {
   if (!summary.rates.length || amount <= 0) return null;
-  const earlier = summary.ledger.filter((r) => !r.beforeOpening && !r.reversed && r.date < date);
+  const earlier = summary.ledger.filter((r) => !r.beforeOpening && !r.reversed && !r.historical && r.date < date);
   const from = earlier.length ? earlier[earlier.length - 1].date : (summary.account.openingDate ?? summary.loan.startDate);
   if (!from) return null;
-  const owed = earlier.length ? (earlier[earlier.length - 1].balanceAfter as Cents) : -summary.account.initialAmount;
+  const owed = principalOn(summary, addDays(date, -1));
   const interest = Math.min(amount, accrueInterest(Math.max(0, owed), from, date, summary.rates, summary.loan.convention));
   return { interest, principal: amount - interest, from };
 }
@@ -918,6 +1072,7 @@ export interface MatchSuggestion {
   date: ISODate;
   name: string;
   amount: Cents;
+  currency: string;
   accountId: string | null;
   reasons: string[];
   score: number;
@@ -925,34 +1080,69 @@ export interface MatchSuggestion {
   beforeOpening: boolean;
 }
 
+/** A transaction that could be recorded as a payment on a loan, with why it might be one, or why it can't be linked. */
+export interface LinkCandidate extends MatchSuggestion {
+  type: 'expense' | 'transfer';
+  categoryId: string | null;
+  /** Transfers: where the money went (a tracked account), if anywhere. */
+  toAccountId: string | null;
+  /** The loan this transaction is already linked to, if any. */
+  linkedLoanId: string | null;
+  linkId: string | null;
+  /** Set when it can't be linked to this loan, with the reason. */
+  blocked: string | null;
+  suggested: boolean;
+  dismissed: boolean;
+}
+
 const PAYMENT_WORDS = /\b(loan|emi|mortgage|repayment|repay|instal+ments?|installments?|tuition loan|student loan)\b/i;
+const TRANSFER_WORDS = /\b(wire|remit|remittance|transfer|wise|swift|neft|imps|rtgs|upi)\b/i;
+
+export type CandidateData = LedgerData & {
+  categories: Array<{ id: string; kind?: string; name: string }>;
+  recurringEntries: RecurringEntry[];
+  loans?: Loan[];
+  loanEvents?: LoanEvent[];
+};
 
 /**
- * Past transactions that look like payments on this loan, for the user to
- * accept or reject one by one. Nothing is linked automatically. A row
- * qualifies only on real evidence: its words, a debt-repayment category, or
- * an amount equal to the regular payment; a matching day of month adds
- * weight but never qualifies a row alone.
+ * Every existing expense and transfer that could be linked to this loan as a
+ * past payment, newest first, each with the evidence that it might be one.
+ * Nothing is linked automatically. A row is "suggested" only on real
+ * evidence: its words, a loan-repayment category, or an amount equal to the
+ * regular payment; a matching day or the word "transfer" adds weight but
+ * never qualifies a row alone. Rows that are already this loan's payments
+ * (transfers into or out of a loan account, charges on it) aren't listed.
  */
-export function suggestMatches(
-  summary: LoanSummary,
-  data: LedgerData & { categories: Array<{ id: string; kind?: string; name: string }>; recurringEntries: RecurringEntry[] },
-  homeCurrency: string,
-): MatchSuggestion[] {
+export function linkCandidates(summary: Pick<LoanSummary, 'loan' | 'account' | 'payment'>, data: CandidateData, homeCurrency: string): LinkCandidate[] {
   const { loan, account } = summary;
   const accounts = new Map(data.accounts.map((a) => [a.id, a]));
+  const loanAccounts = new Set(data.accounts.filter((a) => a.type === 'loan').map((a) => a.id));
   const currencyOf = (id: string | null) => (id ? (accounts.get(id)?.currency ?? homeCurrency) : homeCurrency);
-  const debtCats = new Set(data.categories.filter((c) => c.kind === 'debt').map((c) => c.id));
+  const cats = new Map(data.categories.map((c) => [c.id, c]));
+  const loanNames = new Map((data.loans ?? []).map((l) => [l.id, accounts.get(l.accountId)?.name ?? 'another loan']));
+  const loanByAccount = new Map((data.loans ?? []).filter((l) => !l.deleted).map((l) => [l.accountId, l.id]));
+  const liveLoanIds = new Set((data.loans ?? []).filter((l) => !l.deleted).map((l) => l.id));
+  const links = new Map<string, LoanEvent>();
+  for (const ev of data.loanEvents ?? []) if (!ev.deleted && ev.type === 'link' && ev.txTable && ev.txId && liveLoanIds.has(ev.loanId)) links.set(`${ev.txTable}:${ev.txId}`, ev);
   const dismissed = new Set(loan.dismissedMatches);
-  const words = [account.name, loan.lender]
-    .flatMap((s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u))
-    .filter((w) => w.length >= 4 && !['loan', 'bank', 'card'].includes(w));
+  const wordsOf = (...names: string[]) =>
+    names.flatMap((s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u)).filter((w) => w.length >= 4 && !['loan', 'bank', 'card', 'education', 'student', 'home', 'personal', 'payment'].includes(w));
+  const words = wordsOf(account.name, loan.lender);
+  // Words that name a different loan: a payment that mentions only another loan isn't suggested here.
+  const otherWords = new Set(
+    (data.loans ?? [])
+      .filter((l) => !l.deleted && l.id !== loan.id)
+      .flatMap((l) => wordsOf(accounts.get(l.accountId)?.name ?? '', l.lender))
+      .filter((w) => !words.includes(w)),
+  );
   const schedule = loan.recurringId ? data.recurringEntries.find((r) => r.id === loan.recurringId) : null;
   const scheduled = summary.payment;
   const day = schedule?.dayOfMonth ?? null;
   const earliest = loan.startDate ?? '0000-00-00';
+  const opening = account.openingDate ?? null;
 
-  const judge = (name: string, amount: Cents, date: ISODate, categoryId: string | null) => {
+  const judge = (name: string, amount: Cents, currency: string, date: ISODate, categoryId: string | null, isTransfer: boolean) => {
     const reasons: string[] = [];
     let score = 0;
     let evidence = false;
@@ -967,19 +1157,26 @@ export function suggestMatches(
       score += 2;
       evidence = true;
     }
-    if (categoryId && debtCats.has(categoryId)) {
-      reasons.push('In a debt repayment category');
+    const cat = categoryId ? cats.get(categoryId) : null;
+    if (cat && (cat.kind === 'debt' || PAYMENT_WORDS.test(cat.name))) {
+      reasons.push(`In the “${cat.name}” category`);
       score += 2;
       evidence = true;
     }
-    if (scheduled && Math.abs(amount - scheduled) <= Math.max(1, Math.round(scheduled * 0.005))) {
+    if (currency === account.currency && scheduled && Math.abs(amount - scheduled) <= Math.max(1, Math.round(scheduled * 0.005))) {
       reasons.push('Same amount as the regular payment');
       score += 3;
       evidence = true;
-    } else if (scheduled && Math.abs(amount - scheduled) <= scheduled * 0.1) {
+    } else if (currency === account.currency && scheduled && Math.abs(amount - scheduled) <= scheduled * 0.1) {
       reasons.push('Close to the regular payment');
       score += 1;
     }
+    if (isTransfer && TRANSFER_WORDS.test(name)) {
+      reasons.push('A money transfer');
+      score += 1;
+    }
+    if (currency !== account.currency) reasons.push(`In ${currency}`);
+    if (!named && lower.split(/[^\p{L}\p{N}]+/u).some((w) => otherWords.has(w))) evidence = false;
     if (day) {
       const d = Number(date.slice(8, 10));
       if (Math.abs(d - day) <= 3) {
@@ -990,23 +1187,151 @@ export function suggestMatches(
     return { reasons, score, evidence };
   };
 
-  const out: MatchSuggestion[] = [];
+  const out: LinkCandidate[] = [];
+  const push = (c: Omit<LinkCandidate, 'linkedLoanId' | 'linkId' | 'blocked' | 'suggested' | 'dismissed' | 'reasons' | 'score' | 'beforeOpening'>, legacyLoanAccount: string | null) => {
+    const key = `${c.table}:${c.id}`;
+    const link = links.get(key);
+    const j = judge(c.name, c.amount, c.currency, c.date, c.categoryId, c.type === 'transfer');
+    let blocked: string | null = null;
+    if (legacyLoanAccount) {
+      blocked = legacyLoanAccount === account.id ? 'Already counted as a payment on this loan' : `Already counted as a payment on ${accounts.get(legacyLoanAccount)?.name ?? 'another loan'}`;
+    } else if (link && link.loanId !== loan.id) blocked = `Linked to ${loanNames.get(link.loanId) ?? 'another loan'}`;
+    out.push({
+      ...c,
+      reasons: j.reasons,
+      score: j.score,
+      beforeOpening: !!opening && c.date <= opening,
+      linkedLoanId: link?.loanId ?? (legacyLoanAccount ? (loanByAccount.get(legacyLoanAccount) ?? null) : null),
+      linkId: link?.id ?? null,
+      blocked,
+      suggested: j.evidence && j.score >= 3 && c.date >= earliest,
+      dismissed: dismissed.has(key),
+    });
+  };
+
   for (const e of data.expenses) {
-    if (e.deleted || e.loanAccountId || (e.kind && e.kind !== 'purchase') || e.accountId === account.id) continue;
-    if (dismissed.has(`expenses:${e.id}`) || e.date < earliest || currencyOf(e.accountId) !== account.currency) continue;
-    const j = judge(e.name, e.amount, e.date, e.categoryId);
-    if (!j.evidence || j.score < 3) continue;
-    out.push({ table: 'expenses', id: e.id, date: e.date, name: e.name, amount: e.amount, accountId: e.accountId, reasons: j.reasons, score: j.score, beforeOpening: !!account.openingDate && e.date <= account.openingDate });
+    if (e.deleted || e.kind === 'adjustment' || e.accountId === account.id) continue;
+    if (e.accountId && loanAccounts.has(e.accountId)) continue;
+    push({ table: 'expenses', id: e.id, type: 'expense', date: e.date, name: e.name, amount: e.amount, currency: currencyOf(e.accountId), accountId: e.accountId, categoryId: e.categoryId, toAccountId: null }, e.loanAccountId ?? null);
   }
   for (const t of data.transfers) {
-    // Only payments that left for somewhere untracked can become this loan's payment without moving another account.
-    if (t.deleted || t.toAccountId || !t.fromAccountId || t.fromAccountId === account.id || t.reversed) continue;
-    if (dismissed.has(`transfers:${t.id}`) || t.date < earliest || currencyOf(t.fromAccountId) !== account.currency) continue;
-    const j = judge(t.name, t.amount, t.date, t.categoryId ?? null);
-    if (!j.evidence || j.score < 3) continue;
-    out.push({ table: 'transfers', id: t.id, date: t.date, name: t.name, amount: t.amount, accountId: t.fromAccountId, reasons: j.reasons, score: j.score, beforeOpening: !!account.openingDate && t.date <= account.openingDate });
+    if (t.deleted || t.reversed || !t.fromAccountId) continue;
+    // Transfers into or out of a loan account are already that loan's payments or disbursements.
+    if (loanAccounts.has(t.fromAccountId) || (t.toAccountId && loanAccounts.has(t.toAccountId))) continue;
+    push({ table: 'transfers', id: t.id, type: 'transfer', date: t.date, name: t.name, amount: t.amount, currency: currencyOf(t.fromAccountId), accountId: t.fromAccountId, categoryId: t.categoryId ?? null, toAccountId: t.toAccountId }, null);
   }
-  return out.sort((a, b) => b.date.localeCompare(a.date) || b.score - a.score);
+  return out.sort((a, b) => b.date.localeCompare(a.date) || b.score - a.score || a.id.localeCompare(b.id));
+}
+
+/** Suggested past payments not yet linked or rejected, for the loan overview. */
+export function suggestMatches(summary: Pick<LoanSummary, 'loan' | 'account' | 'payment'>, data: CandidateData, homeCurrency: string): MatchSuggestion[] {
+  return linkCandidates(summary, data, homeCurrency)
+    .filter((c) => c.suggested && !c.dismissed && !c.linkedLoanId && !c.blocked)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.score - a.score);
+}
+
+/** One transaction as it would be linked: the draft a review screen edits. */
+export interface LinkDraft {
+  table: 'expenses' | 'transfers';
+  id: string;
+  /** The part of the transaction, in its own currency, that went to this loan. */
+  allocated: Cents;
+  /** Credited toward the loan, in the loan's currency. Null = not entered yet (other currency). */
+  amount: Cents | null;
+  principal: Cents | null;
+  interest: Cents | null;
+  fees: Cents | null;
+  reflected: 'opening' | 'balance';
+  fxRate: number | null;
+  fxFee: Cents | null;
+  note: string;
+}
+
+export interface LinkPreview {
+  count: number;
+  /** What the selected transactions total, per currency, and the part used for the loan. */
+  byCurrency: Array<{ currency: string; total: Cents; used: Cents; count: number }>;
+  /** In the loan's currency. */
+  credited: Cents;
+  principal: Cents;
+  interest: Cents;
+  fees: Cents;
+  unallocated: Cents;
+  /** Change in principal owed (negative lowers it). */
+  outstandingChange: Cents;
+  outstandingAfter: Cents;
+  inOpening: number;
+  lowering: number;
+  /** Drafts that can't be saved yet, with why. */
+  problems: Array<{ id: string; text: string }>;
+}
+
+/** Validation for one draft (null when it can be saved). */
+export function draftProblem(d: LinkDraft, txAmount: Cents, crossCurrency: boolean): string | null {
+  if (!(d.allocated > 0)) return 'Enter the part of the transaction that went to the loan.';
+  if (d.allocated > txAmount) return 'The part used can’t be more than the transaction.';
+  if (d.amount == null || !(d.amount > 0)) return crossCurrency ? 'Enter the amount credited to the loan, or the exchange rate.' : 'Enter the amount credited to the loan.';
+  if (!crossCurrency && d.amount > d.allocated) return 'The amount credited can’t be more than the part used.';
+  if (d.fxFee != null && d.fxFee > d.allocated) return 'The transfer fee can’t be more than the part used.';
+  const known = (d.principal ?? 0) + (d.interest ?? 0) + (d.fees ?? 0);
+  if (known > d.amount) return 'Principal, interest and fees add up to more than the amount credited.';
+  if (d.reflected === 'balance' && paymentParts(d.amount, d.principal, d.interest, d.fees).principal == null)
+    return 'To lower the balance, enter the principal part (or the interest and fees).';
+  return null;
+}
+
+export function linkPreview(account: Pick<Account, 'currency'>, outstanding: Cents, drafts: Array<LinkDraft & { txAmount: Cents; currency: string }>): LinkPreview {
+  const p: LinkPreview = { count: drafts.length, byCurrency: [], credited: 0, principal: 0, interest: 0, fees: 0, unallocated: 0, outstandingChange: 0, outstandingAfter: outstanding, inOpening: 0, lowering: 0, problems: [] };
+  const cur = new Map<string, { total: Cents; used: Cents; count: number }>();
+  for (const d of drafts) {
+    const c = cur.get(d.currency) ?? { total: 0, used: 0, count: 0 };
+    c.total += d.txAmount;
+    c.used += d.allocated;
+    c.count++;
+    cur.set(d.currency, c);
+    const problem = draftProblem(d, d.txAmount, d.currency !== account.currency);
+    if (problem) p.problems.push({ id: d.id, text: problem });
+    if (d.amount == null || !(d.amount > 0)) continue;
+    const parts = paymentParts(d.amount, d.principal, d.interest, d.fees);
+    p.credited += d.amount;
+    if (parts.principal != null) p.principal += parts.principal;
+    p.interest += parts.interest ?? 0;
+    p.fees += parts.fees ?? 0;
+    p.unallocated += parts.unallocated;
+    if (d.reflected === 'balance' && parts.principal != null && !problem) {
+      p.outstandingChange -= parts.principal;
+      p.lowering++;
+    } else if (d.reflected === 'opening') p.inOpening++;
+  }
+  p.byCurrency = [...cur.entries()].map(([currency, v]) => ({ currency, ...v })).sort((a, b) => a.currency.localeCompare(b.currency));
+  p.outstandingAfter = outstanding + p.outstandingChange;
+  return p;
+}
+
+/** Payments per year: principal, interest, fees and the part not assigned. */
+export function paymentsByYear(summaries: LoanSummary[], currency: string) {
+  const years = new Map<string, { year: string; principal: Cents; interest: Cents; fees: Cents; unsplit: Cents }>();
+  for (const s of summaries) {
+    if (s.currency !== currency) continue;
+    for (const r of s.ledger) {
+      if (r.kind !== 'payment' || r.reversed || r.txMissing) continue;
+      const y = r.date.slice(0, 4);
+      const row = years.get(y) ?? { year: y, principal: 0, interest: 0, fees: 0, unsplit: 0 };
+      if (r.principalConfirmed) row.principal += r.principal ?? 0;
+      row.interest += r.interest ?? 0;
+      row.fees += r.fees ?? 0;
+      row.unsplit += r.unallocated;
+      years.set(y, row);
+    }
+  }
+  return [...years.values()].sort((a, b) => a.year.localeCompare(b.year));
+}
+
+/** Rows that look like the same payment recorded twice: same day ±3 and the same amount. */
+export function possibleDuplicates(ledger: LoanLedgerRow[], date: ISODate, amount: Cents, exceptKey?: string): LoanLedgerRow[] {
+  return ledger.filter(
+    (r) => r.kind === 'payment' && !r.reversed && !r.txMissing && r.key !== exceptKey && Math.abs(dayNumber(r.date) - dayNumber(date)) <= 3 && Math.abs(r.amount - amount) <= 1,
+  );
 }
 
 /* -------------------------------- Simulator ------------------------------- */

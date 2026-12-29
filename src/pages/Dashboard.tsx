@@ -353,6 +353,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           presetToAccountId={modal.toAccountId}
           balances={new Map(accountStatuses.map((st) => [st.account.id, st.balance]))}
           recentExpenses={live(data.expenses).sort((a, b) => b.date.localeCompare(a.date))}
+          loanData={data}
           onClose={() => setModal(null)}
           onSaved={onChanged}
         />
@@ -386,8 +387,17 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           onClose={() => setHistoryOpen(false)}
           onEdit={(kind, row) => setModal({ kind, editing: row })}
           hideBalances={hideBalances}
+          loanLinks={loanLinkNames(data)}
         />
       )}
     </div>
   );
+}
+
+/** Linked transaction ("table:id") → the loan it is a payment on, for the transaction list. */
+function loanLinkNames(data: { accounts: Array<{ id: string; name: string }>; loans: Array<{ id: string; accountId: string; deleted: boolean }>; loanEvents: Array<{ type: string; deleted: boolean; loanId: string; txTable?: string; txId?: string }> }): Map<string, string> {
+  const loans = new Map(data.loans.filter((l) => !l.deleted).map((l) => [l.id, data.accounts.find((a) => a.id === l.accountId)?.name ?? 'Loan']));
+  const out = new Map<string, string>();
+  for (const e of data.loanEvents) if (!e.deleted && e.type === 'link' && e.txTable && e.txId && loans.has(e.loanId)) out.set(`${e.txTable}:${e.txId}`, loans.get(e.loanId) as string);
+  return out;
 }

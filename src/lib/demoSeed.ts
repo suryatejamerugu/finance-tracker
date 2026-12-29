@@ -257,6 +257,9 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
   };
   // An older student loan payment, before tracking began: part of the opening balance, offered as a match.
   exp(day(first.y, first.m, 12), 'Brightpath student loan payment', 31245, null, 'checking', 'Autopay');
+  // Past payments to try linking: an older autopay already linked, and a wire from the US for the INR loan, not linked yet.
+  expenses.push({ id: id('e', 'bp-linked'), name: 'Brightpath autopay', amount: 31245, date: day(first.y, first.m, 2), categoryId: null, accountId: A('checking'), text: 'Autopay', updatedAt: T, deleted: false });
+  transfers.push({ id: id('t', 'wire-edu'), name: 'Wire to India for MTech loan', amount: 61000, date: day(first.y, first.m, 26), fromAccountId: A('checking'), toAccountId: null, kind: 'transfer', note: 'Remittance', updatedAt: T, deleted: false });
   for (const { y, m, i } of months) {
     const D = (d: number) => day(y, m, d);
     if (i >= 1) {
@@ -285,6 +288,11 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
       loanPay(D(23), 'Pune MTech loan prepayment from US', 25000, 'checking', 'edu', 0, { toAmount: 2030000, fxFee: 500, fxRate: 82.86, paymentType: 'extra', reference: 'WIRE-4471', categoryId: C('loans') });
     }
   }
+  const addMonthsISO = (date: ISODate, months: number, dayOfMonth: number) => {
+    const [y, m] = date.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + months, 1));
+    return day(d.getUTCFullYear(), d.getUTCMonth() + 1, dayOfMonth);
+  };
   const ev = (key: string, loanId: string, date: ISODate, extra: Partial<LoanEvent>): LoanEvent => ({ id: id('lev', key), loanId, type: 'rate', date, note: '', updatedAt: T, deleted: false, ...extra });
   const loanBase = {
     approvedAmount: null,
@@ -374,6 +382,38 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     ev('edu-rate', id('loan', 'edu'), eduStart, { rate: 12.4, note: 'Starting rate' }),
     ev('edu-cut', id('loan', 'edu'), rateCut, { rate: 12, note: 'Lender reset after a repo rate cut' }),
     ev('mortgage-rate', id('loan', 'mortgage'), mortgageOpen, { rate: 6.25, note: 'Starting rate' }),
+    // Historical student loan payments entered by hand from the servicer's history (fictional), already in the opening balance.
+    ...[14, 13, 12].map((back, k) =>
+      ev(`student-past-${k + 1}`, id('loan', 'student'), addMonthsISO(studentOpen, -back, 12), {
+        type: 'payment',
+        amount: 31245,
+        principal: 19600 + k * 55,
+        interest: 11645 - k * 55,
+        fees: 0,
+        reflected: 'opening',
+        source: 'untracked',
+        reference: `BP-${2400 + k}`,
+        note: 'From the servicer’s payment history',
+      }),
+    ),
+    ev('student-past-4', id('loan', 'student'), addMonthsISO(studentOpen, -11, 12), { type: 'payment', amount: 31245, principal: null, interest: null, fees: null, reflected: 'opening', source: 'untracked', note: 'Split not on the old statement' }),
+    {
+      id: `link_expenses_${id('e', 'bp-linked')}`,
+      loanId: id('loan', 'student'),
+      type: 'link',
+      date: day(first.y, first.m, 2),
+      amount: 31245,
+      principal: 20210,
+      interest: 11035,
+      fees: 0,
+      reflected: 'opening',
+      txTable: 'expenses',
+      txId: id('e', 'bp-linked'),
+      allocated: 31245,
+      note: '',
+      updatedAt: T,
+      deleted: false,
+    },
   ];
   for (const a of accounts) {
     if (a.id === A('student')) a.openingDate = studentOpen;

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
+import { Link2 } from 'lucide-react';
 import { Sheet } from './Sheet';
 import type {
   Account,
@@ -60,6 +61,7 @@ export function LedgerView({
   onClose,
   onEdit,
   hideBalances,
+  loanLinks,
 }: {
   expenses: Expense[];
   incomes: Income[];
@@ -80,6 +82,8 @@ export function LedgerView({
   onEdit: (kind: AddKind, row: EditingRow) => void;
   /** Masks only the on-screen row amounts — CSV/PDF export is a deliberate action and always contains real figures. */
   hideBalances?: boolean;
+  /** "table:id" → the loan a linked transaction is a payment on. */
+  loanLinks?: Map<string, string>;
 }) {
   const [query, setQuery] = useState(initialQuery ?? '');
   const [type, setType] = useState<'all' | LedgerEntryType>('all');
@@ -414,6 +418,11 @@ export function LedgerView({
                     <div className="flex items-center gap-2">
                       <span className="truncate text-[13.5px] font-medium text-ink" title={e.name}>{e.name}</span>
                       <KindBadge kind={e.kind} reversed={e.reversed} fallbackClass={TYPE_BADGE[e.type]} />
+                      {loanLinks?.get(`${TYPE_TABLE[e.type]}:${e.id}`) && (
+                        <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate rounded-full bg-brand-soft px-1.5 py-px text-[10.5px] text-brand" title={`Payment on ${loanLinks.get(`${TYPE_TABLE[e.type]}:${e.id}`)}`}>
+                          <Link2 size={10} aria-hidden="true" /> {loanLinks.get(`${TYPE_TABLE[e.type]}:${e.id}`)}
+                        </span>
+                      )}
                     </div>
                     <div className="truncate text-[11.5px] text-faint" title={[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}>
                       {[e.date, e.detail, e.account, e.note].filter(Boolean).join(' · ')}

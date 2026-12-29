@@ -55,7 +55,7 @@ export function PaymentsByMonth({
   money: (c: number) => string;
   hidden: boolean;
 }) {
-  const names: Record<string, string> = { principal: 'Principal', interest: 'Interest', fees: 'Fees', unsplit: 'Split not recorded' };
+  const names: Record<string, string> = { principal: 'Principal', interest: 'Interest', fees: 'Fees', unsplit: 'Not assigned yet' };
   return (
     <div className="h-44" role="img" aria-label="Loan payments each month, split into principal, interest and fees">
       <ResponsiveContainer width="100%" height="100%">

@@ -20,6 +20,7 @@ export interface LoanUIData {
 }
 
 export const FIELD = 'w-full rounded-lg border border-rule bg-paper px-3 py-2 text-[15px] outline-none focus:border-brand disabled:opacity-60';
+export const FIELD_AUTO = FIELD.replace('w-full ', 'w-auto ');
 export const LABEL = 'mb-1 block text-[12.5px] text-muted';
 export const PRIMARY = 'press rounded-full bg-brand-gradient px-4 py-2 text-[13px] font-medium text-on-cta shadow-card disabled:opacity-50';
 export const SECONDARY = 'btn-glass press rounded-full px-4 py-2 text-[13px]';

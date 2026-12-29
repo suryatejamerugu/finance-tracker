@@ -16,6 +16,7 @@ export async function exportLoanStatement(summary: LoanSummary, data: LoanUIData
     if (r.source === 'third_party') return `Paid by ${r.payer || 'someone else'}${r.payerTerms ? ` (${PAYER_TERMS_LABELS[r.payerTerms].toLowerCase()})` : ''}`;
     if (r.source === 'untracked') return 'From an account not tracked here';
     const from = names.get(r.sourceAccountId ?? '') ?? 'Account';
+    if (r.record === 'manual') return r.sourceAmount != null && r.sourceCurrency ? `From ${from} (for the record), paid ${(r.sourceAmount / 100).toFixed(2)} ${r.sourceCurrency}` : `From ${from} (for the record)`;
     return r.sourceAmount != null && r.sourceCurrency ? `From ${from}, sent ${(r.sourceAmount / 100).toFixed(2)} ${r.sourceCurrency}` : `From ${from}`;
   };
   const doc = renderLoanStatementPdf(

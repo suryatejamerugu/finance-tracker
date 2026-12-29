@@ -414,10 +414,18 @@ export interface Loan extends Synced {
  *  terms      a new regular payment and/or remaining term from `date`
  *  statement  a lender statement compared with the tracked balance; any
  *             adjustment it caused is the ledger row `adjustmentId`
+ *  payment    a past payment entered by hand (backfilled history). It is a
+ *             record on the loan only: no account balance, spending or
+ *             budget changes. See `reflected` for its effect on what is owed.
+ *  link       an existing transaction (txTable / txId) recorded as a payment
+ *             on this loan. The transaction itself is never changed, so its
+ *             effect on accounts, spending and budgets stays exactly as it
+ *             was; the id is `link_<table>_<txId>`, so one transaction can
+ *             be linked once, on any device.
  */
 export interface LoanEvent extends Synced {
   loanId: string;
-  type: 'rate' | 'terms' | 'statement';
+  type: LoanEventType;
   date: ISODate;
   /** rate: annual percentage, e.g. 12.4. */
   rate?: number | null;
@@ -433,7 +441,38 @@ export interface LoanEvent extends Synced {
   tracked?: Cents | null;
   adjustmentId?: string | null;
   note: string;
+  /**
+   * payment / link: how the payment relates to the principal owed.
+   *  'opening'  already included in the opening balance: recorded in the
+   *             history and lifetime figures, the balance doesn't move.
+   *  'balance'  not yet reflected: its principal lowers what is owed.
+   * Unset reads as 'opening' when dated on or before the opening balance
+   * date, else 'balance'.
+   */
+  reflected?: 'opening' | 'balance' | null;
+  /** payment / link: what was credited toward the loan, in the loan's currency. */
+  amount?: Cents | null;
+  /** payment: who paid. 'tracked' names one of your accounts for the record only; it never moves that account. */
+  source?: 'tracked' | 'untracked' | 'third_party' | null;
+  sourceAccountId?: string | null;
+  payer?: string;
+  /** payment / link in another currency: what was paid, in that currency (including fxFee), the rate given and the transfer fee. */
+  sourceAmount?: Cents | null;
+  sourceCurrency?: string | null;
+  fxRate?: number | null;
+  fxFee?: Cents | null;
+  reference?: string;
+  /** link: the original transaction. */
+  txTable?: 'expenses' | 'transfers';
+  txId?: string;
+  /** link: the part of the original transaction, in its currency, that went to this loan. Unset = all of it. */
+  allocated?: Cents | null;
+  /** payment / link: rows saved together share a batch id, so a bulk link can be undone in one step. */
+  batch?: string | null;
 }
+
+export const LOAN_EVENT_TYPES = ['rate', 'terms', 'statement', 'payment', 'link'] as const;
+export type LoanEventType = (typeof LOAN_EVENT_TYPES)[number];
 
 export interface Settings {
   id: 'settings';

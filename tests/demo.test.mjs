@@ -13,7 +13,8 @@ const { eq, done } = harness();
 const today = '2026-12-22';
 const snap = demo.buildDemoSnapshot(today);
 const all = [...snap.accounts, ...snap.categories, ...snap.incomeCategories, ...snap.expenses, ...snap.incomes, ...snap.transfers, ...snap.savingsGoals, ...snap.recurringEntries, ...snap.loans, ...snap.loanEvents];
-eq('every demo row id starts with demo-', all.every((r) => r.id.startsWith('demo-')), true);
+// Links take their stable id from the transaction they link (link_<table>_<id>), which is itself a demo row.
+eq('every demo row id starts with demo- (links: their transaction does)', all.every((r) => r.id.startsWith('demo-') || (r.type === 'link' && r.id === `link_${r.txTable}_${r.txId}` && r.txId.startsWith('demo-'))), true);
 eq('ids are unique', new Set(all.map((r) => r.id)).size, all.length);
 eq('deterministic for a date', JSON.stringify(demo.buildDemoSnapshot(today)) === JSON.stringify(snap), true);
 eq('nothing dated after today', [...snap.expenses, ...snap.incomes, ...snap.transfers].every((r) => r.date <= today), true);

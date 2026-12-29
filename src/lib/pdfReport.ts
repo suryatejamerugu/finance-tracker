@@ -2,7 +2,7 @@ import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate
 import { buildMovements, canonicalAliases, MOVEMENT_LABELS, totalsOf, type Movement, type MovementKind, type Totals } from './accounting';
 import { reviewFlags, type ReviewItem } from './review';
 import { lastDayOf } from './recurrence';
-import { LOAN_STATUS_LABELS, summarizeLoans } from './loans';
+import { LOAN_STATUS_LABELS, principalOn, summarizeLoans } from './loans';
 
 /**
  * Everything a PDF report shows, computed before any drawing happens so the
@@ -281,19 +281,18 @@ function reportLoans(input: ReportInput, period: ReportPeriod, currency: string,
         nextDue: s.next?.effectiveDate ?? null,
         nextAmount: s.next?.amount ?? null,
       };
+      row.owed = principalOn(s, period.to);
       for (const r of s.ledger) {
-        if (!r.beforeOpening && !r.reversed && r.date <= period.to && r.balanceAfter != null) row.owed = r.balanceAfter;
-        if (r.reversed || r.beforeOpening || r.date < period.from || r.date > period.to) continue;
+        if (r.reversed || r.txMissing || r.date < period.from || r.date > period.to) continue;
         if (r.kind === 'payment') {
+          // Every recorded payment in the period, including past payments entered or linked.
           row.paid += r.amount;
           if (r.source === 'third_party') row.paidByOthers += r.amount;
-          if (!r.splitKnown) row.unsplit += r.amount;
-          else {
-            row.principal += r.principal ?? 0;
-            row.interest += r.interest ?? 0;
-            row.fees += r.fees ?? 0;
-          }
-        } else if (r.kind === 'disbursement') row.disbursed += r.amount;
+          if (r.principalConfirmed) row.principal += r.principal ?? 0;
+          row.interest += r.interest ?? 0;
+          row.fees += r.fees ?? 0;
+          row.unsplit += r.unallocated;
+        } else if (r.kind === 'disbursement' && !r.beforeOpening) row.disbursed += r.amount;
       }
       return row;
     })

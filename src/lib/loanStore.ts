@@ -15,7 +15,8 @@ import { uid } from './money';
 import { recordUndo } from './undo';
 import { occurrenceRowId } from './recurrence';
 import { addTransfer, updateTransfer, type TransferInput } from './store';
-import { LOAN_TYPE_META, maskAccountRef, type LoanFrequency } from './loans';
+import { LOAN_TYPE_META, draftProblem, maskAccountRef, type LinkDraft, type LoanFrequency } from './loans';
+import { linkId, paymentParts } from './accounting';
 import type {
   Account,
   Cents,
@@ -557,46 +558,236 @@ export async function rescheduleOccurrence(entryId: string, dueDate: ISODate, ne
   await db.recurringEntries.put({ ...rest, ...(Object.keys(map).length ? { rescheduled: map } : {}), updatedAt: Date.now() });
 }
 
-/* --------------------------------- Linking -------------------------------- */
-
-/**
- * Links an existing transaction to the loan. An expense keeps its row and
- * its account; it now counts as a repayment (principal reduces the loan,
- * interest and fees are spending). A transfer that went to an untracked
- * destination now goes to the loan. Neither creates a second outflow.
- */
-export async function linkTransaction(loanId: string, table: 'expenses' | 'transfers', id: string, split: { interest: Cents | null; fees: Cents | null }): Promise<void> {
-  await db.transaction('rw', [db.loans, db.accounts, db.expenses, db.transfers], async () => {
-    const loan = await db.loans.get(loanId);
-    const account = loan ? await db.accounts.get(loan.accountId) : null;
-    if (!loan || !account) throw new Error('That loan no longer exists.');
-    if (table === 'expenses') {
-      const e = await db.expenses.get(id);
-      if (!e || e.deleted) throw new Error('That transaction no longer exists.');
-      if (e.loanAccountId && e.loanAccountId !== account.id) throw new Error('That transaction is already linked to another loan.');
-      if ((split.interest ?? 0) + (split.fees ?? 0) > e.amount) throw new Error('Interest and fees can’t be more than the payment itself.');
-      recordUndo('expenses', id, e, 'edit');
-      const { interest: _i, fees: _f, ...rest } = e;
-      await db.expenses.put({ ...rest, loanAccountId: account.id, ...(split.interest != null ? { interest: split.interest } : {}), ...(split.fees != null ? { fees: split.fees } : {}), updatedAt: Date.now() });
-    } else {
-      const t = await db.transfers.get(id);
-      if (!t || t.deleted) throw new Error('That transaction no longer exists.');
-      if (t.toAccountId && t.toAccountId !== account.id) throw new Error('That transfer went to another tracked account, so it can’t also be this loan’s payment.');
-      if ((split.interest ?? 0) + (split.fees ?? 0) > t.amount) throw new Error('Interest and fees can’t be more than the payment itself.');
-      recordUndo('transfers', id, t, 'edit');
-      const { interest: _i, fees: _f, ...rest } = t;
-      await db.transfers.put({ ...rest, toAccountId: account.id, kind: 'loan_repayment', ...(split.interest != null ? { interest: split.interest } : {}), ...(split.fees != null ? { fees: split.fees } : {}), ...(loan.categoryId && !t.categoryId ? { categoryId: loan.categoryId } : {}), updatedAt: Date.now() });
-    }
-  });
-}
-
-/** Undoes a link made with linkTransaction (an expense goes back to an ordinary expense). */
+/** Undoes a link made by an earlier version, which marked the expense itself (it goes back to an ordinary expense). */
 export async function unlinkExpense(id: string): Promise<void> {
   const e = await db.expenses.get(id);
   if (!e) return;
   recordUndo('expenses', id, e, 'edit');
   const { loanAccountId: _l, interest: _i, fees: _f, ...rest } = e;
   await db.expenses.put({ ...(rest as Expense), updatedAt: Date.now() });
+}
+
+/* ------------------------------ Past payments ----------------------------- */
+
+/**
+ * A payment made before the loan was tracked here (or simply never
+ * recorded), entered by hand. It is a record on the loan only: the account
+ * named as its source is for the record and never moves, and nothing counts
+ * as spending or budget use. With reflected 'balance' its principal lowers
+ * what is owed; with 'opening' (the default before the opening date) the
+ * balance is unchanged because it already includes the payment.
+ */
+export interface PastPaymentInput {
+  loanId: string;
+  date: ISODate;
+  /** Credited toward the loan, in the loan's currency. */
+  amount: Cents;
+  principal: Cents | null;
+  interest: Cents | null;
+  fees: Cents | null;
+  reflected: 'opening' | 'balance';
+  source: 'tracked' | 'untracked' | 'third_party';
+  sourceAccountId?: string | null;
+  payer?: string;
+  /** Paid in another currency: what was paid in it, the rate given and any transfer fee (in that currency). */
+  sourceCurrency?: string | null;
+  sourceAmount?: Cents | null;
+  fxRate?: number | null;
+  fxFee?: Cents | null;
+  reference?: string;
+  note?: string;
+}
+
+async function pastPaymentRow(input: PastPaymentInput): Promise<Omit<LoanEvent, 'id' | 'updatedAt' | 'deleted'>> {
+  const loan = await db.loans.get(input.loanId);
+  const account = loan ? await db.accounts.get(loan.accountId) : null;
+  if (!loan || !account || loan.deleted) throw new Error('That loan no longer exists.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error('Enter the date of the payment.');
+  if (!(input.amount > 0)) throw new Error('Enter the amount credited to the loan.');
+  for (const v of [input.principal, input.interest, input.fees]) if (v != null && v < 0) throw new Error('Principal, interest and fees can’t be negative.');
+  if ((input.principal ?? 0) + (input.interest ?? 0) + (input.fees ?? 0) > input.amount) throw new Error('Principal, interest and fees add up to more than the payment.');
+  const parts = paymentParts(input.amount, input.principal, input.interest, input.fees);
+  if (input.reflected === 'balance' && parts.principal == null) throw new Error('To lower the balance, enter the principal part (or the interest and fees).');
+  const cross = !!input.sourceCurrency && input.sourceCurrency !== account.currency;
+  if (cross && !(input.sourceAmount && input.sourceAmount > 0)) throw new Error(`Enter the amount paid in ${input.sourceCurrency}.`);
+  if (cross && input.fxFee != null && input.fxFee > (input.sourceAmount ?? 0)) throw new Error('The transfer fee can’t be more than the amount paid.');
+  if (input.source === 'tracked' && !input.sourceAccountId) throw new Error('Choose the account it was paid from, or pick another source.');
+  return {
+    loanId: loan.id,
+    type: 'payment',
+    date: input.date,
+    amount: input.amount,
+    principal: input.principal,
+    interest: input.interest,
+    fees: input.fees,
+    reflected: input.reflected,
+    source: input.source,
+    sourceAccountId: input.source === 'tracked' ? (input.sourceAccountId ?? null) : null,
+    payer: input.source === 'third_party' ? (input.payer ?? '').trim().slice(0, 80) : '',
+    sourceCurrency: cross ? input.sourceCurrency : null,
+    sourceAmount: cross ? (input.sourceAmount ?? null) : null,
+    fxRate: cross ? (input.fxRate ?? null) : null,
+    fxFee: cross ? (input.fxFee ?? null) : null,
+    reference: (input.reference ?? '').trim().slice(0, 80),
+    note: (input.note ?? '').trim().slice(0, 500),
+  };
+}
+
+export async function addPastPayment(input: PastPaymentInput): Promise<string> {
+  const row = await pastPaymentRow(input);
+  const id = uid();
+  await db.loanEvents.put({ id, ...row, ...stamp() });
+  return id;
+}
+
+/** Rewrites a past payment in place. Bank balances are never involved; the loan balance follows the new values. */
+export async function updatePastPayment(id: string, input: PastPaymentInput): Promise<void> {
+  const existing = await db.loanEvents.get(id);
+  if (!existing || existing.deleted || existing.type !== 'payment') throw new Error('That payment no longer exists.');
+  const row = await pastPaymentRow(input);
+  recordUndo('loanEvents', id, existing, 'edit');
+  await db.loanEvents.put({ ...existing, ...row, batch: existing.batch ?? null, updatedAt: Date.now() });
+}
+
+/**
+ * Removes a past payment entered by hand, or unlinks a linked transaction.
+ * Only the loan record goes: a linked transaction stays exactly as it was.
+ */
+export async function removePastPayment(id: string): Promise<void> {
+  const existing = await db.loanEvents.get(id);
+  if (!existing || existing.deleted || (existing.type !== 'payment' && existing.type !== 'link')) return;
+  recordUndo('loanEvents', id, existing, 'delete');
+  await db.loanEvents.put({ ...existing, deleted: true, updatedAt: Date.now() });
+}
+
+/** Moves a past payment or link to another loan in the same currency (its amounts are in that currency). */
+export async function reassignPastPayment(id: string, toLoanId: string): Promise<void> {
+  await db.transaction('rw', [db.loanEvents, db.loans, db.accounts], async () => {
+    const ev = await db.loanEvents.get(id);
+    if (!ev || ev.deleted || (ev.type !== 'payment' && ev.type !== 'link')) throw new Error('That payment no longer exists.');
+    const [from, to] = await Promise.all([db.loans.get(ev.loanId), db.loans.get(toLoanId)]);
+    if (!to || to.deleted) throw new Error('That loan no longer exists.');
+    if (to.id === ev.loanId) return;
+    const [fromAcct, toAcct] = await Promise.all([from ? db.accounts.get(from.accountId) : undefined, db.accounts.get(to.accountId)]);
+    if (!toAcct || toAcct.deleted) throw new Error('That loan’s account no longer exists.');
+    if (fromAcct && fromAcct.currency !== toAcct.currency) throw new Error(`That loan is in ${toAcct.currency}. Unlink this payment and link it there with the amount credited in ${toAcct.currency}.`);
+    recordUndo('loanEvents', id, ev, 'edit');
+    // Its treatment is re-chosen for the new loan's opening date unless the user set one: keep what they set.
+    await db.loanEvents.put({ ...ev, loanId: to.id, updatedAt: Date.now() });
+  });
+}
+
+/* --------------------------------- Linking -------------------------------- */
+
+/**
+ * Records existing transactions as payments on a loan, all or none. Each
+ * transaction is referenced by a stable id (`link_<table>_<id>`), so it can
+ * be linked once, on any device and after any backup restore. The
+ * transaction itself is not changed in any way: its account balance,
+ * spending and budget effect stay exactly as they were. A transaction that
+ * is already this or another loan's payment is refused.
+ */
+export async function linkTransactions(loanId: string, drafts: LinkDraft[]): Promise<{ batch: string; linked: number }> {
+  if (!drafts.length) throw new Error('Choose at least one transaction.');
+  const batch = uid();
+  await db.transaction('rw', [db.loans, db.accounts, db.loanEvents, db.expenses, db.transfers], async () => {
+    const loan = await db.loans.get(loanId);
+    const account = loan ? await db.accounts.get(loan.accountId) : null;
+    if (!loan || loan.deleted || !account) throw new Error('That loan no longer exists.');
+    const accounts = new Map((await db.accounts.toArray()).map((a) => [a.id, a]));
+    const loanAccounts = new Set([...accounts.values()].filter((a) => a.type === 'loan').map((a) => a.id));
+    const loans = new Map((await db.loans.toArray()).map((l) => [l.id, l]));
+    const seen = new Set<string>();
+    const rows: LoanEvent[] = [];
+    for (const d of drafts) {
+      const key = `${d.table}:${d.id}`;
+      if (seen.has(key)) throw new Error('The same transaction is selected twice.');
+      seen.add(key);
+      const tx = d.table === 'expenses' ? await db.expenses.get(d.id) : await db.transfers.get(d.id);
+      if (!tx || tx.deleted) throw new Error('One of the transactions no longer exists. Refresh the list and try again.');
+      const label = `“${tx.name}” on ${tx.date}`;
+      let txAccount: string | null;
+      if (d.table === 'expenses') {
+        const e = tx as Expense;
+        if (e.kind === 'adjustment') throw new Error(`${label} is a balance adjustment, not a payment.`);
+        if (e.loanAccountId) throw new Error(`${label} is already counted as a loan payment.`);
+        if (e.accountId && loanAccounts.has(e.accountId)) throw new Error(`${label} is a charge on a loan account, not a payment.`);
+        txAccount = e.accountId;
+      } else {
+        const t = tx as Transfer;
+        if (t.reversed) throw new Error(`${label} is marked as reversed.`);
+        if (!t.fromAccountId) throw new Error(`${label} has no paying account.`);
+        if (loanAccounts.has(t.fromAccountId) || (t.toAccountId && loanAccounts.has(t.toAccountId))) throw new Error(`${label} already moves money into or out of a loan.`);
+        txAccount = t.fromAccountId;
+      }
+      const id = linkId(d.table, d.id);
+      const existing = await db.loanEvents.get(id);
+      if (existing && !existing.deleted && loans.get(existing.loanId) && !loans.get(existing.loanId)!.deleted) {
+        const other = loans.get(existing.loanId)!;
+        throw new Error(existing.loanId === loan.id ? `${label} is already linked to this loan.` : `${label} is already linked to ${accounts.get(other.accountId)?.name ?? 'another loan'}. Move it from there instead.`);
+      }
+      const txCurrency = (txAccount && accounts.get(txAccount)?.currency) || account.currency;
+      const cross = txCurrency !== account.currency;
+      const problem = draftProblem(d, tx.amount, cross);
+      if (problem) throw new Error(`${label}: ${problem}`);
+      rows.push(linkRow(id, loan.id, d, tx, cross ? txCurrency : null, batch, existing));
+    }
+    await db.loanEvents.bulkPut(rows);
+  });
+  return { batch, linked: drafts.length };
+}
+
+function linkRow(id: string, loanId: string, d: LinkDraft, tx: Expense | Transfer, crossCurrency: string | null, batch: string | null, existing?: LoanEvent): LoanEvent {
+  return {
+    id,
+    loanId,
+    type: 'link',
+    date: tx.date,
+    amount: d.amount,
+    principal: d.principal,
+    interest: d.interest,
+    fees: d.fees,
+    reflected: d.reflected,
+    txTable: d.table,
+    txId: d.id,
+    allocated: d.allocated,
+    sourceCurrency: crossCurrency,
+    sourceAmount: crossCurrency ? d.allocated : null,
+    fxRate: crossCurrency ? d.fxRate : null,
+    fxFee: crossCurrency ? d.fxFee : null,
+    note: d.note.trim().slice(0, 500),
+    reference: existing?.reference ?? '',
+    batch,
+    updatedAt: Date.now(),
+    deleted: false,
+  };
+}
+
+/** Changes a link's amounts, split or treatment. The transaction itself is untouched. */
+export async function updateLink(id: string, d: LinkDraft): Promise<void> {
+  await db.transaction('rw', [db.loanEvents, db.loans, db.accounts, db.expenses, db.transfers], async () => {
+    const ev = await db.loanEvents.get(id);
+    if (!ev || ev.deleted || ev.type !== 'link') throw new Error('That link no longer exists.');
+    const loan = await db.loans.get(ev.loanId);
+    const account = loan ? await db.accounts.get(loan.accountId) : null;
+    const tx = d.table === 'expenses' ? await db.expenses.get(d.id) : await db.transfers.get(d.id);
+    if (!loan || !account || !tx || tx.deleted) throw new Error('The loan or the transaction no longer exists.');
+    const txAccount = d.table === 'expenses' ? (tx as Expense).accountId : (tx as Transfer).fromAccountId;
+    const txCurrency = (txAccount && (await db.accounts.get(txAccount))?.currency) || account.currency;
+    const cross = txCurrency !== account.currency;
+    const problem = draftProblem(d, tx.amount, cross);
+    if (problem) throw new Error(problem);
+    recordUndo('loanEvents', id, ev, 'edit');
+    await db.loanEvents.put(linkRow(id, ev.loanId, d, tx, cross ? txCurrency : null, ev.batch ?? null, ev));
+  });
+}
+
+/** Undoes a bulk link: every link saved in that batch is removed (the transactions stay). */
+export async function unlinkBatch(batch: string): Promise<number> {
+  const rows = (await db.loanEvents.toArray()).filter((e) => !e.deleted && e.type === 'link' && e.batch === batch);
+  const now = Date.now();
+  await db.loanEvents.bulkPut(rows.map((r) => ({ ...r, deleted: true, updatedAt: now })));
+  return rows.length;
 }
 
 export async function dismissMatch(loanId: string, key: string): Promise<void> {

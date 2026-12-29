@@ -8,11 +8,13 @@ import {
   LOAN_TYPE_META,
   loanCalendar,
   paymentsByMonth,
+  paymentsByYear,
   statementCsv,
   suggestMatches,
   type LoanSummary,
 } from '../../lib/loans';
-import { deleteLoan, dismissMatch, linkTransaction, setLoanStatus } from '../../lib/loanStore';
+import { deleteLoan, dismissMatch, setLoanStatus } from '../../lib/loanStore';
+import { LinkTransactionsSheet } from './PastPayments';
 import { shiftMonth, shortMonthLabel, todayISO } from '../../lib/money';
 import { Sheet } from '../Sheet';
 import { ProgressRing } from '../ui/ProgressRing';
@@ -62,6 +64,8 @@ export default function LoanDetailSheet({
   const [tab, setTab] = useState<DetailTab>(initialTab);
   const [dialog, setDialog] = useState<null | 'disburse' | 'rate' | 'charge' | 'refinance'>(null);
   const [menu, setMenu] = useState(false);
+  const [linkSheet, setLinkSheet] = useState<{ preselect?: string[] } | null>(null);
+  const [chartRange, setChartRange] = useState<'12m' | 'years'>('12m');
   const [error, setError] = useState<string | null>(null);
   const m = (c: number) => money(c, s.currency);
   const meta = LOAN_TYPE_META[s.loan.loanType];
@@ -70,8 +74,13 @@ export default function LoanDetailSheet({
   const months = useMemo(() => Array.from({ length: 12 }, (_, i) => shiftMonth(today.slice(0, 7), i - 11)), [today]);
   const trend = balanceTrend(s, months).map((p) => ({ label: shortMonthLabel(p.month, locale), owed: p.owed }));
   const byMonth = paymentsByMonth([s], months, s.currency).map((r) => ({ ...r, label: shortMonthLabel(r.month, locale) }));
-  const hasPayments = byMonth.some((r) => r.principal + r.interest + r.fees + r.unsplit > 0);
-  const matches = useMemo(() => suggestMatches(s, data, data.settings.currency).slice(0, 5), [s, data]);
+  const byYear = paymentsByYear([s], s.currency).map((r) => ({ ...r, label: r.year }));
+  const olderPayments = s.ledger.some((r) => r.kind === 'payment' && r.date.slice(0, 7) < months[0]);
+  const range = olderPayments ? chartRange : '12m';
+  const chartRows = range === 'years' ? byYear : byMonth;
+  const hasPayments = chartRows.some((r) => r.principal + r.interest + r.fees + r.unsplit > 0);
+  const allMatches = useMemo(() => suggestMatches(s, data, data.settings.currency), [s, data]);
+  const matches = allMatches.slice(0, 5);
 
   async function run(fn: () => Promise<unknown>) {
     setError(null);
@@ -96,9 +105,10 @@ export default function LoanDetailSheet({
     downloadText(`${s.account.name.replace(/[^\p{L}\p{N}]+/gu, '-')}-due-dates.ics`, loanCalendar(items), 'text/calendar');
   }
 
-  const principalPaid = s.tracked.principal;
-  const interestPaid = s.tracked.interest + s.tracked.fees;
-  const paidTotal = principalPaid + interestPaid;
+  const L = s.lifetime;
+  const principalPaid = L.all.principal;
+  const interestPaid = L.all.interest + L.all.fees;
+  const paidTotal = principalPaid + interestPaid + L.all.unallocated;
 
   return (
     <Sheet onClose={onClose} ariaLabel={`${s.account.name} loan details`} variant="sheet" surfaceClassName="flex w-full max-w-5xl flex-col h-[94dvh] sm:h-[90dvh]">
@@ -162,7 +172,7 @@ export default function LoanDetailSheet({
                     danger
                     onClick={() => {
                       const typed = window.prompt(
-                        `This removes the loan details for "${s.account.name}" (rate, schedule, statements). Its account and every transaction stay in your wallet and history.\n\nType the loan's name to confirm.`,
+                        `This removes the loan details for "${s.account.name}" (rate, schedule, statements, historical and linked payments). Its account and every transaction stay in your wallet and history.${s.ledger.some((r) => r.record !== 'ledger' && !r.beforeOpening) ? ' Historical payments that lowered the balance stop counting, so the balance goes back up; Undo restores them.' : ''}\n\nType the loan's name to confirm.`,
                       );
                       if (typed == null) return;
                       if (typed.trim() !== s.account.name.trim()) {
@@ -268,10 +278,18 @@ export default function LoanDetailSheet({
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-2xl border border-rule p-4 text-[12.5px] sm:grid-cols-3">
                   <Fig label="Approved amount" value={s.loan.approvedAmount != null ? m(s.loan.approvedAmount) : 'Not set'} />
                   <Fig label={s.loan.origin === 'existing' && s.tracked.disbursements === 0 ? 'Originally borrowed' : 'Disbursed'} value={s.disbursed != null ? m(s.disbursed) : 'Not known'} hint={s.loan.origin === 'existing' && s.loan.borrowedBefore == null ? 'Add the original amount in Edit' : undefined} />
-                  <Fig label={s.loan.origin === 'new' ? 'Paid so far' : 'Paid since tracking'} value={m(s.tracked.paid)} hint={`${s.tracked.payments} ${s.tracked.payments === 1 ? 'payment' : 'payments'}`} />
-                  <Fig label="Principal paid" value={m(principalPaid)} hint={s.unconfirmed.count ? 'Includes unsplit payments' : undefined} />
-                  <Fig label="Interest paid" value={m(s.tracked.interest)} />
-                  <Fig label="Fees paid" value={m(s.tracked.fees)} />
+                  {s.account.openingDate ? (
+                    <>
+                      <Fig label="Recorded before tracking" value={m(L.before.paid)} hint={L.before.payments ? `${L.before.payments} ${L.before.payments === 1 ? 'payment' : 'payments'} entered or linked` : 'Add or link older payments in Payments'} />
+                      <Fig label="Paid since tracking" value={m(L.since.paid)} hint={`${L.since.payments} ${L.since.payments === 1 ? 'payment' : 'payments'}`} />
+                    </>
+                  ) : (
+                    <Fig label="Paid so far" value={m(L.all.paid)} hint={`${L.all.payments} ${L.all.payments === 1 ? 'payment' : 'payments'}`} />
+                  )}
+                  <Fig label="Principal repaid (recorded)" value={m(L.all.principal)} />
+                  <Fig label="Interest paid (recorded)" value={m(L.all.interest)} />
+                  <Fig label="Fees paid (recorded)" value={m(L.all.fees)} />
+                  {L.all.unallocated > 0 && <Fig label="Not assigned yet" value={m(L.all.unallocated)} hint="Payments with part of the split not known" />}
                   {s.tracked.paidByOthers > 0 && <Fig label="Paid by others" value={m(s.tracked.paidByOthers)} hint="Not counted as your spending" />}
                   {s.tracked.charged > 0 && <Fig label="Added to balance" value={m(s.tracked.charged)} hint="Capitalized interest, fees, adjustments" />}
                   <Fig label="Rate now" value={s.rate != null ? `${s.rate}% ${s.loan.rateType}` : 'Not set'} hint={s.loan.rateType === 'floating' && s.loan.benchmark ? `${s.loan.benchmark}${s.loan.spread != null ? ` + ${s.loan.spread}` : ''}` : undefined} />
@@ -290,26 +308,37 @@ export default function LoanDetailSheet({
 
                 {(s.loan.history?.principalRepaid != null || s.loan.history?.interestPaid != null || s.account.openingDate) && (
                   <p className="rounded-2xl bg-raised/40 p-3 text-[12px] text-muted">
-                    {s.account.openingDate && <>Tracking started from the balance on {dateLabel(s.account.openingDate, locale, true)}. Figures above cover activity since then. </>}
-                    {s.loan.history?.principalRepaid != null && <>Before that, you repaid {m(s.loan.history.principalRepaid)} of principal. </>}
-                    {s.loan.history?.interestPaid != null && <>Interest paid before tracking: {m(s.loan.history.interestPaid)}.</>}
+                    {s.account.openingDate && (
+                      <>
+                        Tracking started from the balance of {m(Math.max(0, -s.account.initialAmount))} on {dateLabel(s.account.openingDate, locale, true)}. Lifetime figures include only payments recorded, entered or linked here
+                        {L.before.payments ? `, including ${L.before.payments} from before that date` : ''}. Earlier payments that aren’t added aren’t estimated.{' '}
+                      </>
+                    )}
+                    {s.loan.history?.principalRepaid != null && <>You also noted {m(s.loan.history.principalRepaid)} of principal repaid before tracking (not included above). </>}
+                    {s.loan.history?.interestPaid != null && <>Interest paid before tracking, as you noted: {m(s.loan.history.interestPaid)}.</>}
                   </p>
                 )}
 
                 {paidTotal > 0 && (
                   <div>
                     <h3 className="mb-1.5 text-[13px] font-medium text-ink">Where payments went</h3>
-                    <div className="flex h-3 overflow-hidden rounded-full bg-rule" role="img" aria-label={`Principal ${m(principalPaid)}, interest and fees ${m(interestPaid)}`}>
+                    <div className="flex h-3 overflow-hidden rounded-full bg-rule" role="img" aria-label={`Principal ${m(principalPaid)}, interest and fees ${m(interestPaid)}, not assigned ${m(L.all.unallocated)}`}>
                       <div className="h-full bg-brand" style={{ width: `${(principalPaid / paidTotal) * 100}%` }} />
                       <div className="h-full bg-amber" style={{ width: `${(interestPaid / paidTotal) * 100}%` }} />
+                      <div className="h-full bg-faint/60" style={{ width: `${(L.all.unallocated / paidTotal) * 100}%` }} />
                     </div>
-                    <div className="mt-1.5 flex justify-between text-[11.5px] text-muted">
+                    <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-[11.5px] text-muted">
                       <span>
                         <span className="mr-1 inline-block h-2 w-2 rounded-full bg-brand" /> Principal {m(principalPaid)}
                       </span>
                       <span>
                         <span className="mr-1 inline-block h-2 w-2 rounded-full bg-amber" /> Interest and fees {m(interestPaid)}
                       </span>
+                      {L.all.unallocated > 0 && (
+                        <span>
+                          <span className="mr-1 inline-block h-2 w-2 rounded-full bg-faint/60" /> Not assigned {m(L.all.unallocated)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -320,8 +349,22 @@ export default function LoanDetailSheet({
                     <PrincipalTrend points={trend} color={s.account.color} locale={locale} currency={s.currency} money={m} hidden={hidden} />
                   </div>
                   <div>
-                    <h3 className="mb-1 text-[13px] font-medium text-ink">Payments by month</h3>
-                    {hasPayments ? <PaymentsByMonth rows={byMonth} locale={locale} currency={s.currency} money={m} hidden={hidden} /> : <p className="py-10 text-center text-[12.5px] text-faint">No payments in the last 12 months.</p>}
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <h3 className="text-[13px] font-medium text-ink">{range === 'years' ? 'Payments by year' : 'Payments by month'}</h3>
+                      {olderPayments && (
+                        <SegmentedControl
+                          ariaLabel="Payments chart range"
+                          size="xs"
+                          value={range}
+                          onChange={setChartRange}
+                          options={[
+                            { value: '12m', label: '12 months' },
+                            { value: 'years', label: 'All years' },
+                          ]}
+                        />
+                      )}
+                    </div>
+                    {hasPayments ? <PaymentsByMonth rows={chartRows} locale={locale} currency={s.currency} money={m} hidden={hidden} /> : <p className="py-10 text-center text-[12.5px] text-faint">No payments in the last 12 months.</p>}
                   </div>
                 </div>
 
@@ -351,7 +394,7 @@ export default function LoanDetailSheet({
                     <h3 className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
                       <Link2 size={14} aria-hidden="true" /> Possible past payments
                     </h3>
-                    <p className="mt-0.5 text-[11.5px] text-faint">These look like payments on this loan. Linking one counts it as a repayment instead of a purchase; nothing is linked unless you choose to.</p>
+                    <p className="mt-0.5 text-[11.5px] text-faint">These look like payments on this loan. Linking records one in the loan’s history; the transaction itself, your balances and budgets don’t change. Nothing is linked unless you choose to.</p>
                     <ul className="mt-2 space-y-1.5">
                       {matches.map((mt) => (
                         <li key={`${mt.table}:${mt.id}`} className="flex flex-wrap items-center gap-2 rounded-xl px-2 py-1.5 text-[12.5px] hover:bg-raised/40">
@@ -363,10 +406,10 @@ export default function LoanDetailSheet({
                               {mt.beforeOpening && ' · already in the opening balance, so the balance won’t change'}
                             </span>
                           </span>
-                          <span className="num shrink-0 text-ink">{m(mt.amount)}</span>
+                          <span className="num shrink-0 text-ink">{mt.currency === s.currency ? m(mt.amount) : money(mt.amount, mt.currency)}</span>
                           <span className="flex shrink-0 gap-1">
-                            <button type="button" className="rounded-full border border-rule px-2.5 py-0.5 text-[11.5px] text-brand hover:border-brand" onClick={() => void run(() => linkTransaction(s.loan.id, mt.table, mt.id, { interest: null, fees: null }))}>
-                              Link
+                            <button type="button" className="rounded-full border border-rule px-2.5 py-0.5 text-[11.5px] text-brand hover:border-brand" onClick={() => setLinkSheet({ preselect: [`${mt.table}:${mt.id}`] })}>
+                              Link…
                             </button>
                             <button type="button" className="rounded-full px-2 py-0.5 text-[11.5px] text-faint hover:text-ink" onClick={() => void run(() => dismissMatch(s.loan.id, `${mt.table}:${mt.id}`))}>
                               Not this
@@ -375,19 +418,38 @@ export default function LoanDetailSheet({
                         </li>
                       ))}
                     </ul>
+                    {allMatches.length > 1 && (
+                      <button type="button" className={`${SMALL} mt-2`} onClick={() => setLinkSheet({ preselect: allMatches.map((x) => `${x.table}:${x.id}`) })}>
+                        <Link2 size={13} aria-hidden="true" /> Review all {allMatches.length} together
+                      </button>
+                    )}
                   </div>
                 )}
 
                 {s.loan.notes && <p className="whitespace-pre-wrap rounded-2xl bg-raised/40 p-3 text-[12.5px] text-muted">{s.loan.notes}</p>}
               </div>
             )}
-            {tab === 'history' && <HistoryTab s={s} data={data} locale={locale} money={m} onEditPayment={(id) => onEditPayment(s.loan.id, id)} onChanged={onChanged} />}
+            {tab === 'history' && <HistoryTab s={s} summaries={summaries} data={data} locale={locale} money={m} onPay={() => onPay(s.loan.id, s.next?.dueDate)} onEditPayment={(id) => onEditPayment(s.loan.id, id)} onChanged={onChanged} />}
             {tab === 'schedule' && <ScheduleTab s={s} data={data} locale={locale} money={m} onPay={(due) => onPay(s.loan.id, due)} onEdit={() => onEdit(s.loan)} onChanged={onChanged} onIcs={exportIcs} />}
             {tab === 'rates' && <RatesTab s={s} locale={locale} money={m} onAdd={() => setDialog('rate')} onChanged={onChanged} />}
             {tab === 'whatif' && <SimulatorTab s={s} locale={locale} money={m} hidden={hidden} />}
             {tab === 'statement' && <StatementTab s={s} locale={locale} money={m} onChanged={onChanged} />}
           </div>
 
+          {linkSheet && (
+            <LinkTransactionsSheet
+              s={s}
+              data={data}
+              money={m}
+              locale={locale}
+              preselect={linkSheet.preselect}
+              onClose={() => setLinkSheet(null)}
+              onLinked={() => {
+                onChanged();
+                setTab('history');
+              }}
+            />
+          )}
           {dialog === 'disburse' && <DisbursementDialog s={s} data={data} onClose={() => setDialog(null)} onSaved={onChanged} />}
           {dialog === 'rate' && <RateDialog s={s} onClose={() => setDialog(null)} onSaved={onChanged} />}
           {dialog === 'charge' && <ChargeDialog s={s} onClose={() => setDialog(null)} onSaved={onChanged} />}

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LoanLinkSection } from './loans/LoanLinkSection';
+import type { LoanUIData } from './loans/shared';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../lib/db';
 import { canonicalAliases } from '../lib/accounting';
@@ -74,6 +76,7 @@ export function AddModal({
   balances,
   recentExpenses = [],
   presetToAccountId,
+  loanData,
   onClose,
   onSaved,
 }: {
@@ -90,6 +93,8 @@ export function AddModal({
   recentExpenses?: Expense[];
   /** New transfers only: start with this destination (e.g. a card, for "Pay a card"). */
   presetToAccountId?: string;
+  /** Everything the "Link to loan" section needs, when editing an expense or transfer. */
+  loanData?: LoanUIData | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -618,6 +623,12 @@ export function AddModal({
             </div>
           )}
         </div>
+
+        {editing && loanData && (kind === 'expense' || kind === 'transfer') && (
+          <div className="mt-3">
+            <LoanLinkSection data={loanData} table={kind === 'expense' ? 'expenses' : 'transfers'} id={editing.id} />
+          </div>
+        )}
 
         {error && (
           <p role="alert" className="mt-3 text-[13px] text-over">

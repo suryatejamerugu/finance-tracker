@@ -302,7 +302,9 @@ const pick = (t) => ({ income: t.income, spending: t.spending, budget: t.budget,
   ];
   const s = L.summarizeLoan(loan, { accounts: [checking, inrBank, acct], expenses, incomes: [], transfers: [], loans: [loan], loanEvents: [], recurringEntries: [sched] }, '2026-04-01');
   const m = L.suggestMatches(s, { accounts: [checking, inrBank, acct], expenses, incomes: [], transfers: [], categories, recurringEntries: [sched] }, 'USD');
-  eq('matches: name and amount evidence, not groceries, not dismissed, not another currency', m.map((x) => x.id), ['m2', 'm1']);
+  // Other currencies are suggested on name evidence (a USD transfer can pay an INR loan), labeled with their currency.
+  eq('matches: name and amount evidence, not groceries, not dismissed; other currency labeled', m.map((x) => x.id), ['m5', 'm2', 'm1']);
+  eq('matches: other-currency row says so', m[0].reasons.includes('In INR'), true);
 }
 
 /* --------------------------------- Privacy -------------------------------- */
