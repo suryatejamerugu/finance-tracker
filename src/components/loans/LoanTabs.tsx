@@ -637,7 +637,7 @@ export function SimulatorTab({ s, locale, money, hidden }: { s: LoanSummary; loc
         <Outcome
           title="What if"
           highlight
-          payment={money(result.scenarioPayment)}
+          payment={scenario.extraPerPayment ? `${money(result.scenarioPayment + scenario.extraPerPayment)} (incl. ${money(scenario.extraPerPayment)} extra)` : money(result.scenarioPayment)}
           payoff={sc.payoffDate ? dateLabel(sc.payoffDate, locale, true) : 'Never at this payment'}
           remaining={period(sc.periods)}
           interest={money(sc.totalInterest)}
