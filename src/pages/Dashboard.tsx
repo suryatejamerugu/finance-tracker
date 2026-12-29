@@ -31,6 +31,8 @@ import { OverviewHeader } from '../components/overview/OverviewHeader';
 import { AlertChip, BudgetTile, MetricTile, NetFlowHero, type Fmt } from '../components/overview/MetricTiles';
 import { FinancialOrbit, type OrbitDatum } from '../components/orbit/FinancialOrbit';
 import { LoansHub, type LoanRequest } from '../components/loans/LoansHub';
+import { InvestmentsHub, type InvestmentRequest } from '../components/investments/InvestmentsHub';
+import { investmentEntryMap } from '../lib/investments';
 import type { PageProps } from './registry';
 
 const HISTORY_MONTHS = 6;
@@ -79,6 +81,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const [recurringRequest, setRecurringRequest] = useState(0);
   const [reconcileRequest, setReconcileRequest] = useState<{ accountId: string | null; n: number } | null>(null);
   const [loanRequest, setLoanRequest] = useState<{ req: LoanRequest; n: number } | null>(null);
+  const [investmentRequest, setInvestmentRequest] = useState<{ req: InvestmentRequest; n: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [dismissedOverspent, setDismissedOverspent] = useState<string | null>(null);
@@ -110,6 +113,21 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       const req: LoanRequest =
         cmd.action === 'open' && cmd.loanId ? { type: 'open', loanId: cmd.loanId } : cmd.action === 'pay' ? { type: 'pay', loanId: cmd.loanId, dueDate: cmd.dueDate } : cmd.action === 'all' ? { type: 'all' } : { type: 'new' };
       setLoanRequest({ req, n: Date.now() });
+    } else if (cmd.type === 'investment') {
+      if (cmd.action === 'all' || cmd.action === 'platform') scrollToSection('investments');
+      const req: InvestmentRequest =
+        cmd.action === 'log'
+          ? { type: 'log', platformId: cmd.platformId, entryId: cmd.entryId, dueDate: cmd.dueDate }
+          : cmd.action === 'historical'
+            ? { type: 'historical', platformId: cmd.platformId }
+            : cmd.action === 'withdraw'
+              ? { type: 'withdraw', platformId: cmd.platformId }
+              : cmd.action === 'link'
+                ? { type: 'link', platformId: cmd.platformId }
+                : cmd.action === 'platform'
+                  ? { type: 'platform' }
+                  : { type: 'open', platformId: cmd.platformId };
+      setInvestmentRequest({ req, n: Date.now() });
     } else if (cmd.type === 'section') scrollToSection(cmd.id);
   });
 
@@ -130,6 +148,9 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       recurringEntries,
       loans,
       loanEvents,
+      investmentPlatforms,
+      investmentTypes,
+      investmentActivities,
       settings,
     ] = await Promise.all([
       db.accounts.toArray(),
@@ -142,6 +163,9 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       db.recurringEntries.toArray(),
       db.loans.toArray(),
       db.loanEvents.toArray(),
+      db.investmentPlatforms.toArray(),
+      db.investmentTypes.toArray(),
+      db.investmentActivities.toArray(),
       db.settings.get('settings'),
     ]);
     return {
@@ -155,6 +179,9 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       recurringEntries,
       loans,
       loanEvents,
+      investmentPlatforms,
+      investmentTypes,
+      investmentActivities,
       settings: settings ?? DEFAULT_SETTINGS,
     };
   }, []);
@@ -175,7 +202,8 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const liveAccounts = live(data.accounts).sort((a, b) => a.order - b.order);
   const liveIncomeCategories = live(data.incomeCategories).sort((a, b) => a.order - b.order);
   const liveSavingsGoals = live(data.savingsGoals).sort((a, b) => a.order - b.order);
-  const bills = upcomingBills(data.recurringEntries, data.expenses, data.incomes, todayISO(), data.transfers);
+  const bills = upcomingBills(data.recurringEntries, data.expenses, data.incomes, todayISO(), data.transfers, data.investmentActivities);
+  const investmentForEntry = investmentEntryMap(data.recurringEntries, data.investmentPlatforms);
 
   const currencies = availableCurrencies(data.accounts, settings.currency);
   const currency = currencies.includes(currencyLens) ? currencyLens : settings.currency;
@@ -288,11 +316,13 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             hideBalances={hideBalances}
             createRequest={recurringRequest}
             loanIdForEntry={new Map(data.loans.filter((l) => !l.deleted && l.recurringId).map((l) => [l.recurringId as string, l.id]))}
+            investmentForEntry={investmentForEntry}
             flow={{
               entries: data.recurringEntries,
               expenses: data.expenses,
               incomes: data.incomes,
               transfers: data.transfers,
+              investmentActivities: data.investmentActivities,
               balances: new Map(accountStatuses.map((s) => [s.account.id, s.balance])),
             }}
           />
@@ -323,10 +353,13 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           />
         </Cell>
         <div className="col-span-2 grid content-start gap-3 sm:gap-4 md:col-span-6 md:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
-        <Cell id="loans" index={10} className="min-w-0">
+        <Cell id="investments" index={10} className="min-w-0">
+          <InvestmentsHub data={data} month={month} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={investmentRequest} />
+        </Cell>
+        <Cell id="loans" index={11} className="min-w-0">
           <LoansHub data={data} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={loanRequest} />
         </Cell>
-        <Cell id="goals" index={11} className="min-w-0">
+        <Cell id="goals" index={12} className="min-w-0">
           <SavingsGoals
             goals={liveSavingsGoals}
             settings={settings}
@@ -354,6 +387,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           balances={new Map(accountStatuses.map((st) => [st.account.id, st.balance]))}
           recentExpenses={live(data.expenses).sort((a, b) => b.date.localeCompare(a.date))}
           loanData={data}
+          investData={data}
           onClose={() => setModal(null)}
           onSaved={onChanged}
         />
@@ -388,10 +422,24 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
           onEdit={(kind, row) => setModal({ kind, editing: row })}
           hideBalances={hideBalances}
           loanLinks={loanLinkNames(data)}
+          investmentActivities={data.investmentActivities}
+          investmentLinks={investmentLinkNames(data)}
         />
       )}
     </div>
   );
+}
+
+/** Transaction ("table:id") → the investment platform it belongs to (created or linked), for the transaction list. */
+function investmentLinkNames(data: { investmentPlatforms: Array<{ id: string; name: string; deleted: boolean }>; investmentActivities: Array<{ deleted: boolean; platformId: string; txTable?: string | null; txId?: string | null; feeTxId?: string | null }> }): Map<string, string> {
+  const names = new Map(data.investmentPlatforms.filter((p) => !p.deleted).map((p) => [p.id, p.name]));
+  const out = new Map<string, string>();
+  for (const a of data.investmentActivities) {
+    if (a.deleted || !names.has(a.platformId)) continue;
+    if (a.txTable && a.txId) out.set(`${a.txTable}:${a.txId}`, names.get(a.platformId) as string);
+    if (a.feeTxId) out.set(`expenses:${a.feeTxId}`, names.get(a.platformId) as string);
+  }
+  return out;
 }
 
 /** Linked transaction ("table:id") → the loan it is a payment on, for the transaction list. */

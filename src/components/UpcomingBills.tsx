@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarClock, Check, Pencil, Plus, Trash2 } from 'lucide-react';
-import type { Account, Category, Cents, Expense, Income, IncomeCategory, RecurringEntry, Settings, Transfer } from '../types';
+import type { Account, Category, Cents, Expense, Income, IncomeCategory, InvestmentActivity, RecurringEntry, Settings, Transfer } from '../types';
 import { CashFlowView } from './CashFlowView';
 import type { UpcomingBill } from '../lib/selectors';
 import { formatMoney, HIDDEN_AMOUNT, monthProgress, shortDate, todayISO } from '../lib/money';
@@ -59,6 +59,7 @@ export function UpcomingBills({
   createRequest,
   flow,
   loanIdForEntry,
+  investmentForEntry,
 }: {
   bills: UpcomingBill[];
   categories: Category[];
@@ -71,9 +72,11 @@ export function UpcomingBills({
   /** Bumped by the command menu to open the New form. */
   createRequest?: number;
   /** What the 7/15/30-day cash flow view needs. */
-  flow?: { entries: RecurringEntry[]; expenses: Expense[]; incomes: Income[]; transfers: Transfer[]; balances: Map<string, Cents> };
+  flow?: { entries: RecurringEntry[]; expenses: Expense[]; incomes: Income[]; transfers: Transfer[]; balances: Map<string, Cents>; investmentActivities?: InvestmentActivity[] };
   /** Schedules that belong to a loan: logging one opens the loan's payment form (principal, interest, source). */
   loanIdForEntry?: Map<string, string>;
+  /** Recurring investments (entry id → platform id): logging one opens the investment form. */
+  investmentForEntry?: Map<string, string>;
 }) {
   const { locale } = settings;
   const today = todayISO();
@@ -108,6 +111,10 @@ export function UpcomingBills({
   }
 
   async function logIt(bill: UpcomingBill) {
+    if (investmentForEntry?.has(bill.entry.id)) {
+      dispatchCommand({ type: 'investment', action: 'log', entryId: bill.entry.id, dueDate: bill.dueDate });
+      return;
+    }
     const loanId = loanIdForEntry?.get(bill.entry.id);
     if (loanId) {
       dispatchCommand({ type: 'loan', action: 'pay', loanId, dueDate: bill.dueDate });
@@ -255,6 +262,8 @@ export function UpcomingBills({
             hideBalances={hideBalances}
             onChanged={onChanged}
             loanIdForEntry={loanIdForEntry}
+            investmentForEntry={investmentForEntry}
+            investmentActivities={flow.investmentActivities}
           />
         ) : (
         <>

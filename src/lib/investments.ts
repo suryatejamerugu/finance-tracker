@@ -912,3 +912,38 @@ export function statementCsv(rows: ActivityRow[], title: string): string {
   ]);
   return [...head, ...body].map((line) => line.map(csvCell).join(',')).join('\n');
 }
+
+/** Activity kinds in display order, for filters. */
+export const INVESTMENT_ACTIVITY_KINDS_LIST: InvestmentActivityKind[] = ['invest', 'deposit', 'buy', 'contribution', 'withdrawal', 'sale', 'fee', 'dividend', 'move', 'adjustment'];
+
+export interface StatementModel {
+  title: string;
+  subtitle: string;
+  from: ISODate | '';
+  to: ISODate | '';
+  /** Figures per currency for the rows in the statement. Never combined. */
+  totals: Array<{ currency: string; figures: Figures }>;
+  rows: ActivityRow[];
+}
+
+/** A statement for one platform (or all), optionally limited to a date range. Pure: the PDF and CSV both draw from it. */
+export function statementModel(data: InvestmentData, opts: { platformId: string | null; from: ISODate | ''; to: ISODate | '' }): StatementModel {
+  const platform = opts.platformId ? data.investmentPlatforms.find((p) => p.id === opts.platformId) : null;
+  const rows = activityRows(data)
+    .filter((r) => (!platform || r.activity.platformId === platform.id || r.activity.toPlatformId === platform.id) && (!opts.from || r.activity.date >= opts.from) && (!opts.to || r.activity.date <= opts.to))
+    .sort((a, b) => a.activity.date.localeCompare(b.activity.date));
+  const totals = new Map<string, Figures>();
+  for (const r of rows) {
+    const f = totals.get(r.activity.currency) ?? zeroFigures();
+    addActivity(f, r.activity, platform?.id);
+    totals.set(r.activity.currency, f);
+  }
+  return {
+    title: platform ? platform.name : 'All investments',
+    subtitle: platform ? [platform.accountName, platform.currency, PLATFORM_TYPE_META[platform.platformType].label].filter(Boolean).join(' · ') : `${data.investmentPlatforms.filter((p) => !p.deleted).length} platforms`,
+    from: opts.from,
+    to: opts.to,
+    totals: [...totals.entries()].map(([currency, figures]) => ({ currency, figures })),
+    rows,
+  };
+}

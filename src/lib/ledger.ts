@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import type { Account, Category, Cents, Expense, Income, IncomeCategory, ISODate, Transfer } from '../types';
+import type { Account, Category, Cents, Expense, Income, IncomeCategory, InvestmentActivity, ISODate, Transfer } from '../types';
 import { live } from './selectors';
 import { accountIcon, iconFor } from './icons';
 import { canonicalAliases, buildMovements, MOVEMENT_LABELS, type MovementKind } from './accounting';
@@ -52,6 +52,8 @@ export function buildLedger(
   accounts: Account[],
   incomeCategories: IncomeCategory[] = [],
   homeCurrency = 'USD',
+  /** Optional: so rows that carry an investment are classified as investing, as everywhere else. */
+  investmentActivities?: InvestmentActivity[],
 ): LedgerEntry[] {
   // Archived duplicates resolve to the category they were merged into.
   const catAlias = canonicalAliases(categories);
@@ -59,7 +61,7 @@ export function buildLedger(
   const canonCat = (id: string | null | undefined) => (id ? (catAlias.get(id) ?? id) : '');
   const canonSrc = (id: string | null | undefined) => (id ? (srcAlias.get(id) ?? id) : '');
   const moves = new Map(
-    buildMovements({ accounts, categories, incomeCategories, expenses, incomes, transfers }, homeCurrency).map((m) => [`${m.table}:${m.id}`, m]),
+    buildMovements({ accounts, categories, incomeCategories, expenses, incomes, transfers, investmentActivities }, homeCurrency).map((m) => [`${m.table}:${m.id}`, m]),
   );
   const classify = (table: string, id: string, fallback: MovementKind) => {
     const m = moves.get(`${table}:${id}`);

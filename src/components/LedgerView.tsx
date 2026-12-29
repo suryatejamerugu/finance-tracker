@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
-import { Link2 } from 'lucide-react';
+import { Link2, TrendingUp } from 'lucide-react';
 import { Sheet } from './Sheet';
 import type {
   Account,
@@ -7,6 +7,7 @@ import type {
   Expense,
   Income,
   IncomeCategory,
+  InvestmentActivity,
   ISOMonth,
   Settings,
   Transfer,
@@ -62,6 +63,8 @@ export function LedgerView({
   onEdit,
   hideBalances,
   loanLinks,
+  investmentActivities,
+  investmentLinks,
 }: {
   expenses: Expense[];
   incomes: Income[];
@@ -84,6 +87,10 @@ export function LedgerView({
   hideBalances?: boolean;
   /** "table:id" → the loan a linked transaction is a payment on. */
   loanLinks?: Map<string, string>;
+  /** Investment activity, so rows carrying an investment are classified as investing. */
+  investmentActivities?: InvestmentActivity[];
+  /** Transaction ("table:id") → investment platform, for a badge. */
+  investmentLinks?: Map<string, string>;
 }) {
   const [query, setQuery] = useState(initialQuery ?? '');
   const [type, setType] = useState<'all' | LedgerEntryType>('all');
@@ -99,8 +106,8 @@ export function LedgerView({
   const [pdfOpen, setPdfOpen] = useState(false);
 
   const all = useMemo(
-    () => buildLedger(expenses, incomes, transfers, categories, accounts, incomeCategories, homeCurrency),
-    [expenses, incomes, transfers, categories, accounts, incomeCategories, homeCurrency],
+    () => buildLedger(expenses, incomes, transfers, categories, accounts, incomeCategories, homeCurrency, investmentActivities),
+    [expenses, incomes, transfers, categories, accounts, incomeCategories, homeCurrency, investmentActivities],
   );
 
   const currencies = useMemo(() => availableCurrencies(accounts, homeCurrency), [accounts, homeCurrency]);
@@ -421,6 +428,11 @@ export function LedgerView({
                       {loanLinks?.get(`${TYPE_TABLE[e.type]}:${e.id}`) && (
                         <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate rounded-full bg-brand-soft px-1.5 py-px text-[10.5px] text-brand" title={`Payment on ${loanLinks.get(`${TYPE_TABLE[e.type]}:${e.id}`)}`}>
                           <Link2 size={10} aria-hidden="true" /> {loanLinks.get(`${TYPE_TABLE[e.type]}:${e.id}`)}
+                        </span>
+                      )}
+                      {investmentLinks?.get(`${TYPE_TABLE[e.type]}:${e.id}`) && (
+                        <span className="inline-flex max-w-[45%] shrink-0 items-center gap-1 truncate rounded-full bg-under-soft px-1.5 py-px text-[10.5px] text-under" title={`Investment: ${investmentLinks.get(`${TYPE_TABLE[e.type]}:${e.id}`)}`}>
+                          <TrendingUp size={10} aria-hidden="true" /> {investmentLinks.get(`${TYPE_TABLE[e.type]}:${e.id}`)}
                         </span>
                       )}
                     </div>

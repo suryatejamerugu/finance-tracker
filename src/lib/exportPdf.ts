@@ -6,6 +6,8 @@ import { CATEGORY_KIND_LABELS } from './accounting';
 import { formatMoney } from './money';
 import type { ReportModel, StatementRow } from './pdfReport';
 import type { LoanLedgerRow, LoanSummary } from './loans';
+import type { StatementModel } from './investments';
+import { RECORD_LABELS } from './investments';
 import { ledgerStatus } from './loans';
 import type { PdfPaper, PdfSection, PdfTheme } from './pdfOptions';
 
@@ -770,6 +772,143 @@ export function renderLoanStatementPdf(summary: LoanSummary, opts: LoanStatement
     doc.line(M, H - 12, W - M, H - 12);
     font('normal', 7.5, FAINT);
     text(`Finance Tracker · ${summary.account.name} · ${currency}`, M, H - 7.5);
+    text(`Page ${i} of ${pages}`, W - M, H - 7.5, { align: 'right' });
+  }
+  return doc;
+}
+
+/* ------------------------- Investment statement ------------------------- */
+
+/**
+ * An investment statement in the same visual language: recorded money put in
+ * and taken out per currency, then every activity. Says plainly that these
+ * are recorded cash amounts, not market value or performance.
+ */
+export function renderInvestmentStatementPdf(model: StatementModel, opts: LoanStatementOptions, fonts: PdfFonts | null): jsPDF {
+  const P = PALETTES[opts.theme];
+  const doc = new jsPDF({ unit: 'mm', format: opts.paper, compress: true }) as Doc;
+  const FONT = fonts ? 'Inter' : 'helvetica';
+  if (fonts) {
+    doc.addFileToVFS('Inter-Regular.ttf', fonts.regular);
+    doc.addFont('Inter-Regular.ttf', 'Inter', 'normal');
+    doc.addFileToVFS('Inter-SemiBold.ttf', fonts.semibold);
+    doc.addFont('Inter-SemiBold.ttf', 'Inter', 'bold');
+  }
+  const t = (s: string) => (fonts ? s : ASCII_FALLBACK.reduce((acc, [re, r]) => acc.replace(re, r), s));
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const M = 16;
+  const TOP = 24;
+  const CW = W - 2 * M;
+  const { locale } = opts;
+  const money = (c: Cents | null | undefined, currency: string) => (c == null ? '' : opts.redact ? HIDDEN : t(formatMoney(c, { currency, locale })));
+  const dateFmt = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const day = (iso: ISODate | null | undefined) => (iso ? dateFmt.format(new Date(`${iso}T00:00:00Z`)) : '');
+  const font = (style: 'normal' | 'bold', size: number, color: RGB = INK) => {
+    doc.setFont(FONT, style);
+    doc.setFontSize(size);
+    doc.setTextColor(...color);
+  };
+  const text = (s: string, x: number, y: number, o?: Parameters<jsPDF['text']>[3]) => doc.text(t(s), x, y, o);
+  const opacity = (o: number) => doc.setGState(new (doc as unknown as { GState: new (p: { opacity: number }) => unknown }).GState({ opacity: o }) as never);
+  const generated = (opts.generatedAt ?? new Date()).toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric' });
+
+  const BAND = 40;
+  if (P.band) {
+    doc.setFillColor(...P.band);
+    doc.rect(0, 0, W, BAND, 'F');
+  } else {
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.4);
+    doc.line(M, BAND, W - M, BAND);
+  }
+  drawMark(doc, M, 10, 17, P, opacity);
+  font('bold', 9.5, P.bandMuted);
+  text('Finance Tracker · Investment statement', M + 22, 15);
+  font('bold', 19, P.bandInk);
+  text(clip(doc, t(model.title), CW - 70), M + 22, 24.5);
+  font('normal', 10, P.bandInk);
+  const range = model.from || model.to ? `${model.from ? day(model.from) : 'Start'} to ${model.to ? day(model.to) : 'today'}` : 'All recorded history';
+  text(clip(doc, t(`${model.subtitle} · ${range}`), CW - 22), M + 22, 31);
+  font('normal', 8, P.bandMuted);
+  text(`Generated ${generated}`, W - M, 15, { align: 'right' });
+  let y = BAND + 9;
+
+  const gap = 4;
+  const tw = (CW - 2 * gap) / 3;
+  const th = 21;
+  for (const { currency, figures: f } of model.totals) {
+    const tiles: Array<[string, string, string]> = [
+      ['Money put in', money(f.putIn, currency), `Yours ${money(f.yours, currency)} · others ${money(f.fromOthers, currency)}`],
+      ['Withdrawn', money(f.withdrawn, currency), 'Before fees. Not income.'],
+      ['Net contributions', money(f.net, currency), 'Put in minus withdrawn'],
+    ];
+    tiles.forEach(([label, value, sub], i) => {
+      const x = M + i * (tw + gap);
+      doc.setFillColor(...P.tile);
+      doc.setDrawColor(...RULE);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(x, y, tw, th, 2, 2, 'FD');
+      font('normal', 7.5, MUTED);
+      text(`${label}${model.totals.length > 1 ? ` (${currency})` : ''}`, x + 4, y + 6);
+      font('bold', 13, INK);
+      text(clip(doc, t(value), tw - 8), x + 4, y + 13);
+      font('normal', 6.8, FAINT);
+      text(clip(doc, t(sub), tw - 8), x + 4, y + 18);
+    });
+    y += th + gap;
+  }
+  y += 2;
+  const notes = [
+    'Recorded cash put into and taken out of investment platforms. These are not market values, cost basis, gains or performance, and no prices were looked up.',
+    'Amounts in different currencies are shown separately and never added together.',
+  ];
+  if (opts.redact) notes.push('Amounts are hidden in this statement.');
+  font('normal', 8.5, MUTED);
+  for (const n of notes) {
+    const lines = doc.splitTextToSize(t(n), CW) as string[];
+    doc.text(lines, M, y);
+    y += lines.length * 3.6 + 1.6;
+  }
+  y += 2;
+
+  autoTable(doc, {
+    margin: { top: TOP, bottom: 18, left: M, right: M },
+    styles: { font: FONT, fontSize: 7.6, textColor: INK, lineColor: RULE, lineWidth: 0.1, cellPadding: 1.5, overflow: 'linebreak' as const },
+    headStyles: { font: FONT, fontStyle: 'bold' as const, fillColor: P.headFill, textColor: P.headInk },
+    alternateRowStyles: P.zebra ? { fillColor: P.zebra } : {},
+    showHead: 'everyPage' as const,
+    rowPageBreak: 'avoid' as const,
+    startY: y,
+    head: [['Date', 'Activity', 'Platform', 'Type and asset', 'Amount', 'Fees', 'Account', 'Record']],
+    body: model.rows.map((r) => [
+      day(r.activity.date),
+      t(r.label),
+      t(r.platform),
+      t([r.type, r.activity.asset].filter(Boolean).join(' · ')),
+      money(r.activity.amount, r.activity.currency),
+      r.activity.fees ? money(r.activity.fees, r.activity.currency) : '',
+      t(r.account),
+      t([RECORD_LABELS[r.record], r.activity.reference, r.activity.note].filter(Boolean).join(' · ')),
+    ]),
+    columnStyles: { 0: { cellWidth: 20 }, 4: { halign: 'right' }, 5: { halign: 'right' }, 7: { cellWidth: 34 } },
+    didParseCell: (d) => {
+      if (d.section === 'head' && (d.column.index === 4 || d.column.index === 5)) d.cell.styles.halign = 'right';
+    },
+  });
+  if (!model.rows.length) {
+    font('normal', 9, MUTED);
+    text('No investment activity in this period.', M, (doc.lastAutoTable?.finalY ?? y) + 8);
+  }
+
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.2);
+    doc.line(M, H - 12, W - M, H - 12);
+    font('normal', 7.5, FAINT);
+    text(`Finance Tracker · ${model.title} · recorded amounts, not market value`, M, H - 7.5);
     text(`Page ${i} of ${pages}`, W - M, H - 7.5, { align: 'right' });
   }
   return doc;

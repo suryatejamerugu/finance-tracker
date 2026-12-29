@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Check, CreditCard, PencilLine, RotateCcw, SkipForward } from 'lucide-react';
-import type { Account, Cents, Expense, Income, RecurringEntry, Settings, Transfer } from '../types';
+import type { Account, Cents, Expense, Income, InvestmentActivity, RecurringEntry, Settings, Transfer } from '../types';
 import { projectCashFlow, type FlowEvent } from '../lib/cashflow';
 import { creditCardStatus } from '../lib/selectors';
 import { formatMoney, HIDDEN_AMOUNT, parseAmount, shortDate, todayISO } from '../lib/money';
@@ -28,6 +28,8 @@ export function CashFlowView({
   hideBalances,
   onChanged,
   loanIdForEntry,
+  investmentForEntry,
+  investmentActivities,
 }: {
   days: number;
   entries: RecurringEntry[];
@@ -40,6 +42,8 @@ export function CashFlowView({
   hideBalances?: boolean;
   onChanged: () => void;
   loanIdForEntry?: Map<string, string>;
+  investmentForEntry?: Map<string, string>;
+  investmentActivities?: InvestmentActivity[];
 }) {
   const today = todayISO();
   const { locale } = settings;
@@ -52,7 +56,8 @@ export function CashFlowView({
     const s = creditCardStatus(a, balances.get(a.id) ?? a.initialAmount, expenses, incomes, transfers, today);
     cardsDue.set(a.id, { statementBalance: s.statementBalance, nextDueDate: s.nextDueDate });
   }
-  const flow = projectCashFlow({ entries, expenses, incomes, transfers, accounts, balances, cardsDue, homeCurrency: settings.currency }, today, days);
+  const flow = projectCashFlow({ entries, expenses, incomes, transfers, accounts, balances, cardsDue, homeCurrency: settings.currency, investmentActivities }, today, days);
+  const routed = (id: string) => !!loanIdForEntry?.has(id) || !!investmentForEntry?.has(id);
   const money = (c: Cents, cur: string, signed = false) => (hideBalances ? HIDDEN_AMOUNT : formatMoney(c, { currency: cur, locale, signed }));
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? null;
 
@@ -176,21 +181,25 @@ export function CashFlowView({
                     Pay card
                   </button>
                 )}
-                {e.entry && e.state === 'open' && loanIdForEntry?.has(e.entry.id) && (
+                {e.entry && e.state === 'open' && routed(e.entry.id) && (
                   <>
                     <button
                       type="button"
-                      onClick={() => dispatchCommand({ type: 'loan', action: 'pay', loanId: loanIdForEntry.get(e.entry!.id), dueDate: e.dueDate })}
+                      onClick={() =>
+                        investmentForEntry?.has(e.entry!.id)
+                          ? dispatchCommand({ type: 'investment', action: 'log', entryId: e.entry!.id, dueDate: e.dueDate })
+                          : dispatchCommand({ type: 'loan', action: 'pay', loanId: loanIdForEntry!.get(e.entry!.id), dueDate: e.dueDate })
+                      }
                       className="btn-glass press inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px]"
                     >
-                      <Check size={12} aria-hidden="true" /> Log payment
+                      <Check size={12} aria-hidden="true" /> {investmentForEntry?.has(e.entry.id) ? 'Log investment' : 'Log payment'}
                     </button>
                     <button type="button" disabled={busy === e.key} onClick={() => void act(e, () => setOccurrenceSkipped(e.entry!.id, e.dueDate, true))} className="btn-glass press inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px]">
                       <SkipForward size={12} aria-hidden="true" /> Skip
                     </button>
                   </>
                 )}
-                {e.entry && e.state === 'open' && !loanIdForEntry?.has(e.entry.id) && (
+                {e.entry && e.state === 'open' && !routed(e.entry.id) && (
                   <>
                     <button
                       type="button"

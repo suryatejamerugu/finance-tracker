@@ -11,7 +11,7 @@ import { isMinimalMotion } from './prefs';
  * dashboard has mounted and subscribed.
  */
 export type AddCommandKind = 'expense' | 'income' | 'transfer' | 'account';
-export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'loans' | 'goals' | 'bills';
+export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'investments' | 'loans' | 'goals' | 'bills';
 
 export type Command =
   /** `toAccountId` pre-selects the destination, e.g. a credit card for "Pay a card". */
@@ -26,6 +26,12 @@ export type Command =
   | { type: 'reconcile'; accountId?: string }
   /** Loans: new loan, log a payment (optionally for one loan and due date), open a loan, or the full list. */
   | { type: 'loan'; action: 'new' | 'pay' | 'open' | 'all'; loanId?: string; dueDate?: string }
+  /**
+   * Investments: log one (optionally an occurrence of a recurring investment), add a
+   * historical record, link transactions, record a withdrawal, add a platform, open
+   * the detail view (optionally on a platform), or the full list.
+   */
+  | { type: 'investment'; action: 'log' | 'historical' | 'link' | 'withdraw' | 'platform' | 'open' | 'all'; platformId?: string; entryId?: string; dueDate?: string }
   | { type: 'section'; id: SectionId };
 
 type Handler = (cmd: Command) => void;
