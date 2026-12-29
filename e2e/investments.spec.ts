@@ -213,3 +213,19 @@ test('backup and restore keep investments once, with no duplicates', async ({ pa
   expect(live(await rows(page, 'investmentActivities')).map((a) => a.id).sort()).toEqual(before);
   expect(live(await rows(page, 'investmentPlatforms')).map((a) => a.id).sort()).toEqual(platforms);
 });
+
+test('a platform statement exports as PDF and CSV on the device', async ({ page }) => {
+  await openDemo(page);
+  const sheet = await openInvestments(page, 'Statement');
+  await sheet.getByLabel('Statement for').selectOption({ label: 'Kaveri Mutual Fund' });
+  await expect(sheet.getByRole('heading', { name: 'Kaveri Mutual Fund investment statement' })).toBeVisible();
+  const [pdf] = await Promise.all([page.waitForEvent('download'), sheet.getByRole('button', { name: 'Export PDF' }).click()]);
+  expect(pdf.suggestedFilename()).toMatch(/^kaveri-mutual-fund-investment-statement-\d{4}-\d{2}-\d{2}\.pdf$/);
+  const bytes = readFileSync((await pdf.path())!);
+  expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+  const [csv] = await Promise.all([page.waitForEvent('download'), sheet.getByRole('button', { name: 'Export CSV' }).click()]);
+  const text = readFileSync((await csv.path())!, 'utf8');
+  expect(text).toContain('Kaveri');
+  expect(text.toLowerCase()).toContain('not market value');
+  expect(text).not.toContain('Comet Exchange');
+});
