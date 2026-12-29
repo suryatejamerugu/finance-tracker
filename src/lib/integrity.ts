@@ -81,6 +81,7 @@ export function referenceCounts(data: Pick<Dataset, 'expenses' | 'incomes' | 'tr
     if (e.deleted) continue;
     bump(categories, e.categoryId, 'expenses');
     acct(e.accountId);
+    acct(e.loanAccountId);
   }
   for (const i of data.incomes) {
     if (i.deleted) continue;
@@ -98,6 +99,7 @@ export function referenceCounts(data: Pick<Dataset, 'expenses' | 'incomes' | 'tr
     if (r.deleted) continue;
     bump(r.type === 'expense' ? categories : sources, r.categoryId, 'recurring');
     acct(r.accountId);
+    acct(r.toAccountId);
   }
   return { categories, sources, accounts };
 }

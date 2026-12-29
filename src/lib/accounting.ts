@@ -49,6 +49,29 @@
  * income explicitly classified 'credit_limit' (a limit change is not money).
  * A legacy income whose SOURCE merely implies credit_limit keeps moving its
  * balance until it is reviewed, so no historical balance changes silently.
+ * An account with an `openingDate` ignores rows dated on or before it: its
+ * opening balance already reflects them (the paying account still moves).
+ *
+ * LOANS (see lib/loans.ts for the profile and estimates). A loan's balance
+ * is its wallet account; a repayment is a transfer into it:
+ *  - principal (amount − interest − fees) reduces the loan; interest and
+ *    fees count as spending; principal counts as a debt payment, never as
+ *    spending; the whole payment counts toward its budget category;
+ *  - from a tracked account: that account goes down by the whole amount;
+ *  - from your own untracked account (no from-account): no cash movement;
+ *  - paid by someone else (funding 'third_party'): ONLY the loan moves. It
+ *    is not your cash, spending, debt payment, budget use or income;
+ *  - split not recorded (interest and fees unset): the whole payment
+ *    reduces the loan, and lib/loans.ts marks the principal as unconfirmed;
+ *  - an expense linked to a loan (loanAccountId) counts the same way as a
+ *    repayment from its account, so linking never duplicates cash out;
+ *  - a disbursement (transfer out of the loan) raises what is owed; it is
+ *    cash in only when it lands in a tracked cash account, never income.
+ * CROSS-CURRENCY transfers (toAmount set, accounts in different currencies)
+ * become two movements, one per currency: the source leg carries the money
+ * that left (cash out, transfer fees as spending, budget use) and the
+ * destination leg what arrived (loan principal, interest, debt payment).
+ * Currencies are never added together.
  */
 import type {
   Account,
@@ -238,6 +261,10 @@ export interface Movement {
   /** For transfers: true when the kind came from the account types rather than an explicit choice. */
   derived: boolean;
   reversed: boolean;
+  /** Cross-currency transfers only: which of the two movements this is. */
+  leg?: 'source' | 'destination';
+  /** A loan payment made by someone else: it moves only the loan. */
+  paidByOthers?: boolean;
 }
 
 export interface LedgerInput {
@@ -312,6 +339,13 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
   const expenseById = new Map(input.expenses.map((e) => [e.id, e]));
 
   const catKind = (id: string | null): CategoryKind => (id ? (categoryById.get(id)?.kind ?? 'spending') : 'spending');
+  /** A balance effect, unless the account's opening balance already includes rows from that date. */
+  const effect = (m: { effects: Array<[string, Cents]> }, accountId: string | null | undefined, date: string, delta: Cents) => {
+    if (!accountId) return;
+    const opening = accountById.get(accountId)?.openingDate;
+    if (opening && date <= opening) return;
+    m.effects.push([accountId, delta]);
+  };
   const currencyOf = (accountId: string | null | undefined) =>
     (accountId && accountById.get(accountId)?.currency) || homeCurrency;
 
@@ -351,7 +385,19 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
     const kind = e.kind ?? 'purchase';
     const categoryId = resolveId(e.categoryId, catAlias);
     m.categoryId = categoryId;
-    if (e.accountId) m.effects.push([e.accountId, -e.amount]);
+    effect(m, e.accountId, e.date, -e.amount);
+    const loan = e.loanAccountId ? accountById.get(e.loanAccountId) : null;
+    if (loan && !loan.deleted && kind !== 'adjustment') {
+      // A past expense the user linked to a loan: a repayment from its own account.
+      const charges = Math.min(Math.max(0, (e.interest ?? 0) + (e.fees ?? 0)), e.amount);
+      effect(m, loan.id, e.date, e.amount - charges);
+      m.debtPayment = e.amount - charges;
+      m.spending = charges;
+      m.budget = e.amount;
+      if (isCashAccount(account)) m.cashOut = e.amount;
+      out.push({ ...m, kind: 'loan_repayment', currency: currencyOf(e.accountId) });
+      continue;
+    }
     let label: MovementKind;
     if (kind === 'adjustment') {
       label = 'adjustment';
@@ -372,7 +418,7 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
     m.sourceId = sourceId;
     const treatment: IncomeTreatment = i.kind ?? sourceTreatment(sourceId ? sourceById.get(sourceId) : null);
     const explicitLimit = i.kind === 'credit_limit';
-    if (i.accountId && !explicitLimit) m.effects.push([i.accountId, i.amount]);
+    if (!explicitLimit) effect(m, i.accountId, i.date, i.amount);
     const cash = isCashAccount(account);
     let label: MovementKind;
     switch (treatment) {
@@ -427,14 +473,44 @@ export function buildMovements(input: LedgerInput, homeCurrency: string): Moveme
       out.push({ ...m, kind, currency });
       continue;
     }
-    const split = kind === 'loan_repayment' ? Math.max(0, (t.interest ?? 0) + (t.fees ?? 0)) : 0;
-    const charges = Math.min(split, t.amount);
-    const principal = t.amount - charges;
-    if (t.fromAccountId) m.effects.push([t.fromAccountId, -t.amount]);
-    if (t.toAccountId) m.effects.push([t.toAccountId, principal]);
-
     const fromCash = isCashAccount(from) && !!t.fromAccountId;
     const toCash = isCashAccount(to) && !!t.toAccountId;
+    const crossCurrency = !!(from && to && from.currency !== to.currency && t.toAmount != null && t.toAmount > 0);
+    // What arrived at the destination, in its currency (the same as what left, unless cross-currency).
+    const arrived = crossCurrency ? (t.toAmount as Cents) : t.amount;
+    const split = kind === 'loan_repayment' ? Math.max(0, (t.interest ?? 0) + (t.fees ?? 0)) : 0;
+    const charges = Math.min(split, arrived);
+    const principal = arrived - charges;
+
+    if (!t.fromAccountId && t.funding === 'third_party' && kind === 'loan_repayment') {
+      // Someone else paid: the loan goes down, and nothing of yours moves.
+      effect(m, t.toAccountId, t.date, principal);
+      out.push({ ...m, kind, currency, budget: 0, paidByOthers: true });
+      continue;
+    }
+
+    if (crossCurrency) {
+      const source = { ...m, leg: 'source' as const };
+      effect(source, t.fromAccountId, t.date, -t.amount);
+      if (fromCash && !toCash) source.cashOut = t.amount;
+      source.spending = Math.min(Math.max(0, t.fxFee ?? 0), t.amount);
+      if (source.categoryId) source.budget = t.amount;
+      out.push({ ...source, kind, currency: from!.currency });
+
+      const dest = { ...base({ id: t.id, date: t.date, amount: arrived }, 'transfers'), derived, categoryId: m.categoryId, leg: 'destination' as const };
+      effect(dest, t.toAccountId, t.date, principal);
+      if (!fromCash && toCash) dest.cashIn = arrived;
+      if (kind === 'card_payment') dest.debtPayment = arrived;
+      else if (kind === 'loan_repayment') {
+        dest.debtPayment = principal;
+        dest.spending = charges;
+      } else if (kind === 'transfer' && SAVINGS_TYPES.has(to!.type) && !SAVINGS_TYPES.has(from!.type)) dest.savings = arrived;
+      out.push({ ...dest, kind, currency: to!.currency });
+      continue;
+    }
+
+    effect(m, t.fromAccountId, t.date, -t.amount);
+    effect(m, t.toAccountId, t.date, principal);
     if (fromCash && !toCash) m.cashOut = t.amount;
     if (!fromCash && toCash) m.cashIn = t.amount;
 

@@ -5,6 +5,8 @@ import type {
   Expense,
   Income,
   IncomeCategory,
+  Loan,
+  LoanEvent,
   RecurringEntry,
   SavingsGoal,
   Transfer,
@@ -18,8 +20,10 @@ export type Soft =
   | 'accounts'
   | 'incomeCategories'
   | 'savingsGoals'
-  | 'recurringEntries';
-type Row = Expense | Income | Transfer | Category | Account | IncomeCategory | SavingsGoal | RecurringEntry;
+  | 'recurringEntries'
+  | 'loans'
+  | 'loanEvents';
+type Row = Expense | Income | Transfer | Category | Account | IncomeCategory | SavingsGoal | RecurringEntry | Loan | LoanEvent;
 
 const TABLE_LABEL: Record<Soft, string> = {
   expenses: 'expense',
@@ -30,6 +34,8 @@ const TABLE_LABEL: Record<Soft, string> = {
   incomeCategories: 'income source',
   savingsGoals: 'savings goal',
   recurringEntries: 'recurring entry',
+  loans: 'loan',
+  loanEvents: 'loan update',
 };
 
 export interface UndoState {

@@ -9,6 +9,8 @@ import {
   type Expense,
   type Income,
   type IncomeCategory,
+  type Loan,
+  type LoanEvent,
   type RecurringEntry,
   type SavingsGoal,
   type Settings,
@@ -64,6 +66,8 @@ class LedgerDB extends Dexie {
   transfers!: EntityTable<Transfer, 'id'>;
   savingsGoals!: EntityTable<SavingsGoal, 'id'>;
   recurringEntries!: EntityTable<RecurringEntry, 'id'>;
+  loans!: EntityTable<Loan, 'id'>;
+  loanEvents!: EntityTable<LoanEvent, 'id'>;
   settings!: EntityTable<Settings, 'id'>;
 
   constructor() {
@@ -229,6 +233,16 @@ class LedgerDB extends Dexie {
     // reversed) is optional, so existing rows need no migration and are
     // never rewritten just because the app updated.
     this.version(10).stores({ repairBackups: 'id, createdAt' });
+
+    // v11: loans. Two new tables (loan profiles and their rate, terms and
+    // statement history). Every new field on existing rows (account
+    // openingDate; transfer funding, payer, toAmount, fxFee, note...;
+    // expense loanAccountId, interest, fees; recurring quarterly/once/
+    // endDate/rescheduled) is optional and means "as before" when absent,
+    // so no existing row is rewritten and the upgrade is safe to repeat.
+    // Existing loan-type accounts are NOT turned into loan profiles
+    // automatically: the Loans card offers that, and the user confirms it.
+    this.version(11).stores({ loans: 'id, accountId, order', loanEvents: 'id, loanId, date' });
   }
 }
 
@@ -266,6 +280,8 @@ export async function buildSnapshot(): Promise<Snapshot> {
     transfers,
     savingsGoals,
     recurringEntries,
+    loans,
+    loanEvents,
     settings,
   ] = await Promise.all([
     db.accounts.toArray(),
@@ -276,6 +292,8 @@ export async function buildSnapshot(): Promise<Snapshot> {
     db.transfers.toArray(),
     db.savingsGoals.toArray(),
     db.recurringEntries.toArray(),
+    db.loans.toArray(),
+    db.loanEvents.toArray(),
     getSettings(),
   ]);
   return {
@@ -289,6 +307,8 @@ export async function buildSnapshot(): Promise<Snapshot> {
     transfers,
     savingsGoals,
     recurringEntries,
+    loans,
+    loanEvents,
     settings,
   };
 }
@@ -390,6 +410,42 @@ function normalizeSavingsGoals(goals: unknown[]): SavingsGoal[] {
   }));
 }
 
+/** Fills fields a loan row written by an earlier build of the loans feature may lack, with their "unknown" values. */
+export function normalizeLoans(loans: unknown[]): Loan[] {
+  return (loans as Array<Partial<Loan> & { id: string; accountId: string; updatedAt: number; deleted: boolean }>).map((l) => ({
+    loanType: 'other',
+    lender: '',
+    origin: 'existing',
+    approvedAmount: null,
+    borrowedBefore: null,
+    startDate: null,
+    history: null,
+    rateType: 'fixed',
+    fixedUntil: null,
+    benchmark: '',
+    spread: null,
+    reviewDate: null,
+    resetDate: null,
+    convention: 'monthly',
+    termMonths: null,
+    maturityDate: null,
+    recurringId: null,
+    defaultAccountId: null,
+    categoryId: null,
+    status: 'active',
+    tracking: 'estimate',
+    accrued: null,
+    notes: '',
+    accountRef: '',
+    reminderDays: 3,
+    refinancedFrom: null,
+    refinancedInto: null,
+    dismissedMatches: [],
+    order: 0,
+    ...l,
+  })) as Loan[];
+}
+
 const TABLES = [
   'accounts',
   'categories',
@@ -399,6 +455,8 @@ const TABLES = [
   'transfers',
   'savingsGoals',
   'recurringEntries',
+  'loans',
+  'loanEvents',
   'settings',
 ] as const;
 
@@ -424,6 +482,9 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
     transfers: mergeRows(local.transfers, remote.transfers ?? []),
     savingsGoals: mergeRows(local.savingsGoals, normalizeSavingsGoals(remote.savingsGoals ?? [])),
     recurringEntries: mergeRows(local.recurringEntries, remote.recurringEntries ?? []),
+    // Absent from snapshots older than schema 10: an older device simply has no loan rows to contribute.
+    loans: mergeRows(local.loans ?? [], normalizeLoans(remote.loans ?? [])),
+    loanEvents: mergeRows(local.loanEvents ?? [], remote.loanEvents ?? []),
   };
   // A device that seeded its defaults before its first sync brings
   // untouched copies of rows the user already has. Archive those copies
@@ -439,6 +500,8 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
     await db.transfers.bulkPut(merged.transfers);
     await db.savingsGoals.bulkPut(merged.savingsGoals);
     await db.recurringEntries.bulkPut(merged.recurringEntries);
+    await db.loans.bulkPut(merged.loans);
+    await db.loanEvents.bulkPut(merged.loanEvents);
     if (remote.settings && remote.settings.updatedAt > local.settings.updatedAt) {
       await db.settings.put(remote.settings);
     }
@@ -479,6 +542,8 @@ export async function replaceWithSnapshot(snap: Snapshot): Promise<void> {
     transfers: snap.transfers ?? [],
     savingsGoals: normalizeSavingsGoals(snap.savingsGoals ?? []),
     recurringEntries: snap.recurringEntries ?? [],
+    loans: normalizeLoans(snap.loans ?? []),
+    loanEvents: snap.loanEvents ?? [],
     settings: [],
   };
   const now = Date.now();

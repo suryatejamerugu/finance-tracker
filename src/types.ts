@@ -67,6 +67,14 @@ export interface Account extends Synced {
   icon?: string;
   /** The most recent reconciliation against a real statement (see lib/reconcile.ts). Informational only; never moves the balance. */
   lastReconciled?: { date: string; actual: Cents; recorded: Cents; at: number } | null;
+  /**
+   * The date `initialAmount` is the balance AS OF (end of that day). Ledger
+   * rows dated on or before it are already reflected in the opening balance,
+   * so they never move THIS account again (their other side, such as the bank
+   * account that paid, is unaffected). Unset: the opening balance predates
+   * every row, which is how every account created before loans worked.
+   */
+  openingDate?: ISODate | null;
 }
 
 /**
@@ -115,6 +123,16 @@ export interface Expense extends Synced {
   recurringId?: string | null;
   /** The scheduled due date this row was logged for. With recurringId it identifies the occurrence, so logging it twice can't create two rows. */
   occurrence?: ISODate | null;
+  /**
+   * Set when the user linked this (usually older) expense to a loan: the id
+   * of the loan's account. It then counts exactly like a loan repayment from
+   * its own account: the cash side is unchanged, principal reduces the loan,
+   * and only interest and fees count as spending.
+   */
+  loanAccountId?: string | null;
+  /** Linked loan payments only: the parts that were interest and fees. Unset = split not recorded. */
+  interest?: Cents | null;
+  fees?: Cents | null;
 }
 
 /** Seed list only — income categories are a real, user-editable table (below), same as Categories. */
@@ -188,7 +206,7 @@ export interface Income extends Synced {
  * transaction an explicit, visible action — never a silent write while the
  * app happens to be open, or a double-post if it's opened twice.
  */
-export const RECURRENCE_FREQUENCIES = ['monthly', 'yearly', 'weekly', 'biweekly'] as const;
+export const RECURRENCE_FREQUENCIES = ['monthly', 'yearly', 'weekly', 'biweekly', 'quarterly', 'every_n_months', 'once'] as const;
 export type RecurrenceFrequency = (typeof RECURRENCE_FREQUENCIES)[number];
 
 export interface RecurringEntry extends Synced {
@@ -206,8 +224,14 @@ export interface RecurringEntry extends Synced {
   frequency?: RecurrenceFrequency;
   /** Yearly only: the month it falls in, 1-12. */
   monthOfYear?: number | null;
-  /** Weekly and every-two-weeks: a date it falls on. Also, for any frequency, nothing is due before it. */
+  /** Weekly and every-two-weeks: a date it falls on. Quarterly and every-N-months: the first due date. Once: the only due date. For any frequency, nothing is due before it. */
   anchorDate?: ISODate | null;
+  /** every_n_months only: the gap in months (2 to 24). */
+  intervalMonths?: number | null;
+  /** The last date anything is due (a loan's maturity date). Unset: open-ended. */
+  endDate?: ISODate | null;
+  /** Due dates moved to a different day for one occurrence: original due date → new due date. */
+  rescheduled?: Record<ISODate, ISODate>;
   /** Due dates you chose to skip. A skipped occurrence is never shown as due again. */
   skipped?: ISODate[];
   /** Day of month, 1-31 — clamped to the real last day of whichever month it's checked against. */
@@ -237,7 +261,38 @@ export interface Transfer extends Synced {
   /** See Expense.recurringId / Expense.occurrence. */
   recurringId?: string | null;
   occurrence?: ISODate | null;
+  /**
+   * Who paid, when no tracked account did (fromAccountId null). Unset: your
+   * own account that isn't tracked here. 'third_party': someone else paid
+   * (see payer); none of your balances, budgets or totals move, only the loan.
+   */
+  funding?: 'untracked' | 'third_party';
+  /** Third-party payments: who paid, and what it was between you. Never turned into income or a new debt automatically. */
+  payer?: string;
+  payerTerms?: PayerTerms | null;
+  /**
+   * Cross-currency only: the amount that arrived in the destination
+   * account's currency (what the lender credited). `amount` is what left the
+   * source account, in its currency, including `fxFee`.
+   */
+  toAmount?: Cents | null;
+  /** Cross-currency only: transfer fees charged by the sender, in the source currency, included in `amount`. */
+  fxFee?: Cents | null;
+  /** The exchange rate the user was actually given (destination per source unit). Informational: toAmount is what counts. */
+  fxRate?: number | null;
+  /** Free-text note, a payment reference, and for a disbursement paid straight to someone else, who received it. */
+  note?: string;
+  reference?: string;
+  recipient?: string;
+  /** Loan payments: what kind of payment the user said it was. Informational. */
+  paymentType?: LoanPaymentType;
 }
+
+export const PAYER_TERMS = ['gift', 'contribution', 'reimbursement', 'repayable'] as const;
+export type PayerTerms = (typeof PAYER_TERMS)[number];
+
+export const LOAN_PAYMENT_TYPES = ['regular', 'partial', 'extra', 'principal_only', 'interest_only', 'advance', 'late', 'settlement'] as const;
+export type LoanPaymentType = (typeof LOAN_PAYMENT_TYPES)[number];
 
 export const TRANSFER_KINDS = [
   'transfer',
@@ -270,6 +325,116 @@ export interface SavingsGoal extends Synced {
   accountId: string | null;
 }
 
+/* ---------------------------------- Loans --------------------------------- */
+
+export const LOAN_TYPES = [
+  'student',
+  'education',
+  'mortgage',
+  'home',
+  'home_equity',
+  'auto',
+  'personal',
+  'business',
+  'medical',
+  'family',
+  'employer',
+  'refinanced',
+  'other',
+] as const;
+export type LoanType = (typeof LOAN_TYPES)[number];
+
+export const LOAN_STATUSES = ['active', 'grace', 'deferred', 'repaying', 'paid_off', 'refinanced', 'archived'] as const;
+export type LoanStatus = (typeof LOAN_STATUSES)[number];
+
+/** How interest accrues: a monthly rate (annual ÷ 12, the usual EMI convention) or daily on a day count. */
+export const INTEREST_CONVENTIONS = ['monthly', 'actual_365', 'actual_360', '30_360'] as const;
+export type InterestConvention = (typeof INTEREST_CONVENTIONS)[number];
+
+/**
+ * A loan's profile. Its BALANCE lives on a wallet account of type 'loan'
+ * (`accountId`), so the liability exists exactly once: the wallet, net
+ * worth, cash flow, sync and backups already understand it, and every
+ * payment, disbursement and charge is an ordinary ledger row against that
+ * account. The name, currency, icon and color are the account's. This row
+ * holds what the ledger can't: lender, terms, schedule, rate history (in
+ * loanEvents), status and what you knew when you started tracking.
+ */
+export interface Loan extends Synced {
+  accountId: string;
+  loanType: LoanType;
+  lender: string;
+  /** 'new': tracked from the first disbursement. 'existing': tracked from an opening balance (account.openingDate). */
+  origin: 'new' | 'existing';
+  /** The approved or sanctioned amount, which can be more than was ever disbursed. */
+  approvedAmount: Cents | null;
+  /** Existing loans: principal disbursed before tracking started, if known. */
+  borrowedBefore: Cents | null;
+  startDate: ISODate | null;
+  /** Existing loans: totals from before tracking started, if known. Shown separately; never turned into transactions. */
+  history: { principalRepaid: Cents | null; interestPaid: Cents | null } | null;
+  rateType: 'fixed' | 'floating';
+  /** Fixed: the date the fixed period ends, if any. */
+  fixedUntil: ISODate | null;
+  /** Floating: optional benchmark name and lender spread, in percentage points. */
+  benchmark: string;
+  spread: number | null;
+  reviewDate: ISODate | null;
+  resetDate: ISODate | null;
+  convention: InterestConvention;
+  termMonths: number | null;
+  maturityDate: ISODate | null;
+  /** The repayment schedule, an ordinary recurring transfer into the loan account. */
+  recurringId: string | null;
+  defaultAccountId: string | null;
+  /** The budget category repayments count toward. */
+  categoryId: string | null;
+  status: LoanStatus;
+  /** 'estimate': show calculated interest and payoff estimates. 'manual': show only recorded and lender figures. */
+  tracking: 'estimate' | 'manual';
+  /** Lender-reported interest and fees owed on a date, beyond the principal balance. Informational. */
+  accrued: { interest: Cents | null; fees: Cents | null; asOf: ISODate } | null;
+  notes: string;
+  /** Last four characters of the loan account number at most, never the full number. */
+  accountRef: string;
+  /** Days before a due date to start reminding. */
+  reminderDays: number;
+  /** Refinancing: the loan this one replaced, and the one that replaced it. */
+  refinancedFrom: string | null;
+  refinancedInto: string | null;
+  /** Suggested historical matches the user rejected (table:id), so they aren't suggested again. */
+  dismissedMatches: string[];
+  order: number;
+}
+
+/**
+ * Append-only history beside a loan, one row per change so two devices
+ * editing different things never overwrite each other:
+ *  rate       an interest rate effective from `date` (the initial rate is one too)
+ *  terms      a new regular payment and/or remaining term from `date`
+ *  statement  a lender statement compared with the tracked balance; any
+ *             adjustment it caused is the ledger row `adjustmentId`
+ */
+export interface LoanEvent extends Synced {
+  loanId: string;
+  type: 'rate' | 'terms' | 'statement';
+  date: ISODate;
+  /** rate: annual percentage, e.g. 12.4. */
+  rate?: number | null;
+  /** terms: the new regular payment and remaining term. */
+  payment?: Cents | null;
+  termMonths?: number | null;
+  /** statement: what the lender reported. */
+  principal?: Cents | null;
+  interest?: Cents | null;
+  fees?: Cents | null;
+  total?: Cents | null;
+  /** statement: tracked principal on that date, when it was recorded. */
+  tracked?: Cents | null;
+  adjustmentId?: string | null;
+  note: string;
+}
+
 export interface Settings {
   id: 'settings';
   currency: string;
@@ -281,7 +446,7 @@ export interface Settings {
 
 import type { CategoryRule } from './lib/categorize';
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export interface Snapshot {
   schemaVersion: number;
@@ -294,6 +459,9 @@ export interface Snapshot {
   transfers: Transfer[];
   savingsGoals: SavingsGoal[];
   recurringEntries: RecurringEntry[];
+  /** Added in schema 10. Missing in older backups, which simply have no loans. */
+  loans?: Loan[];
+  loanEvents?: LoanEvent[];
   settings: Settings;
 }
 

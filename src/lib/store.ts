@@ -15,6 +15,8 @@ import type {
   IncomeCategory,
   IncomeTreatment,
   ISODate,
+  LoanPaymentType,
+  PayerTerms,
   RecurringEntry,
   SavingsGoal,
   Transfer,
@@ -185,13 +187,18 @@ export async function updateIncome(
   });
 }
 
-/** Both accounts a transfer touches must share a currency — there's no exchange rate to apply otherwise. */
-async function sameCurrency(fromAccountId: string | null, toAccountId: string | null): Promise<boolean> {
+/**
+ * Both accounts a transfer touches must share a currency, unless the user
+ * says exactly what arrived on the other side (toAmount): there is no
+ * exchange rate to guess with, so none is ever invented.
+ */
+async function sameCurrency(fromAccountId: string | null, toAccountId: string | null, toAmount?: Cents | null): Promise<boolean> {
   if (!fromAccountId || !toAccountId) return true;
   const [from, to] = await Promise.all([db.accounts.get(fromAccountId), db.accounts.get(toAccountId)]);
   if (!from || !to) return true;
-  return from.currency === to.currency;
+  return from.currency === to.currency || (toAmount != null && toAmount > 0);
 }
+const CURRENCY_ERROR = 'These accounts use different currencies. Enter the amount that arrived in the other currency.';
 
 export interface TransferInput {
   name: string;
@@ -209,27 +216,59 @@ export interface TransferInput {
   id?: string;
   recurringId?: string | null;
   occurrence?: ISODate | null;
+  /** Loan payments: who paid when no tracked account did, and on what terms. */
+  funding?: 'untracked' | 'third_party' | null;
+  payer?: string;
+  payerTerms?: PayerTerms | null;
+  /** Cross-currency: what arrived, the sender's fee (part of amount) and the rate given. */
+  toAmount?: Cents | null;
+  fxFee?: Cents | null;
+  fxRate?: number | null;
+  note?: string;
+  reference?: string;
+  recipient?: string;
+  paymentType?: LoanPaymentType | null;
 }
+
+/** Every optional field a transfer can carry; an edit clears them all before writing the new ones, so nothing stale survives. */
+const TRANSFER_OPTIONAL = ['kind', 'interest', 'fees', 'reversed', 'categoryId', 'funding', 'payer', 'payerTerms', 'toAmount', 'fxFee', 'fxRate', 'note', 'reference', 'recipient', 'paymentType'] as const;
 
 /** The optional classification fields, written only when they carry information. */
 function transferExtras(input: TransferInput) {
   const amount = Math.abs(input.amount);
+  const toAmount = input.toAmount != null && input.toAmount > 0 ? Math.abs(input.toAmount) : null;
+  const arrived = toAmount ?? amount;
   const isLoan = input.kind === 'loan_repayment';
   const interest = isLoan && input.interest ? Math.abs(input.interest) : 0;
   const fees = isLoan && input.fees ? Math.abs(input.fees) : 0;
-  if (interest + fees > amount) throw new Error('Interest and fees can’t be more than the payment itself.');
+  if (interest + fees > arrived) throw new Error('Interest and fees can’t be more than the payment itself.');
+  const fxFee = toAmount && input.fxFee ? Math.abs(input.fxFee) : 0;
+  if (fxFee > amount) throw new Error('The transfer fee can’t be more than the amount sent.');
+  const thirdParty = isLoan && !input.fromAccountId && input.funding === 'third_party';
+  const text = (v: string | undefined, max: number) => (v ?? '').trim().slice(0, max);
   return {
     ...(input.kind ? { kind: input.kind } : {}),
     ...(isLoan && input.interest != null ? { interest } : {}),
     ...(isLoan && input.fees != null ? { fees } : {}),
     ...(input.reversed ? { reversed: true } : {}),
-    ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+    // A payment someone else made never counts toward your budget.
+    ...(input.categoryId && !thirdParty ? { categoryId: input.categoryId } : {}),
+    ...(thirdParty ? { funding: 'third_party' as const } : {}),
+    ...(thirdParty && text(input.payer, 80) ? { payer: text(input.payer, 80) } : {}),
+    ...(thirdParty && input.payerTerms ? { payerTerms: input.payerTerms } : {}),
+    ...(toAmount ? { toAmount } : {}),
+    ...(toAmount && input.fxFee != null ? { fxFee } : {}),
+    ...(toAmount && input.fxRate && Number.isFinite(input.fxRate) && input.fxRate > 0 ? { fxRate: input.fxRate } : {}),
+    ...(text(input.note, 500) ? { note: text(input.note, 500) } : {}),
+    ...(text(input.reference, 80) ? { reference: text(input.reference, 80) } : {}),
+    ...(!input.toAccountId && text(input.recipient, 120) ? { recipient: text(input.recipient, 120) } : {}),
+    ...(isLoan && input.paymentType && input.paymentType !== 'regular' ? { paymentType: input.paymentType } : {}),
   };
 }
 
 export async function addTransfer(input: TransferInput): Promise<void> {
-  if (!(await sameCurrency(input.fromAccountId, input.toAccountId))) {
-    throw new Error('Transfers need both accounts in the same currency.');
+  if (!(await sameCurrency(input.fromAccountId, input.toAccountId, input.toAmount))) {
+    throw new Error(CURRENCY_ERROR);
   }
   await db.transfers.put({
     id: input.id ?? uid(),
@@ -253,13 +292,20 @@ export async function addTransfer(input: TransferInput): Promise<void> {
 export async function updateTransfer(id: string, input: TransferInput): Promise<void> {
   const existing = await db.transfers.get(id);
   if (!existing) return;
-  if (!(await sameCurrency(input.fromAccountId, input.toAccountId))) {
-    throw new Error('Transfers need both accounts in the same currency.');
+  // Loan-payment details the caller didn't mention (the general transfer form doesn't show them) are kept as they were.
+  const kept: Partial<TransferInput> = {};
+  for (const k of ['funding', 'payer', 'payerTerms', 'toAmount', 'fxFee', 'fxRate', 'note', 'reference', 'recipient', 'paymentType'] as const) {
+    if (input[k] === undefined && existing[k] !== undefined) (kept as Record<string, unknown>)[k] = existing[k];
+  }
+  input = { ...kept, ...(Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as unknown as TransferInput) };
+  if (!(await sameCurrency(input.fromAccountId, input.toAccountId, input.toAmount))) {
+    throw new Error(CURRENCY_ERROR);
   }
   recordUndo('transfers', id, existing, 'edit');
-  const { kind: _k, interest: _i, fees: _f, reversed: _r, categoryId: _c, ...rest } = existing;
+  const rest: Record<string, unknown> = { ...existing };
+  for (const k of TRANSFER_OPTIONAL) delete rest[k];
   await db.transfers.put({
-    ...rest,
+    ...(rest as unknown as Transfer),
     name: input.name.trim() || existing.name,
     amount: Math.abs(input.amount),
     date: input.date,

@@ -35,12 +35,43 @@ export function addDays(date: ISODate, days: number): ISODate {
   return fromDayNumber(dayNumber(date) + days);
 }
 
-/** Every due date of `entry` from `from` to `to`, inclusive, oldest first. */
+/** Months between repeats for the month-stepped frequencies anchored on a first due date. */
+export function stepMonths(entry: Pick<RecurringEntry, 'frequency' | 'intervalMonths'>): number | null {
+  if (entry.frequency === 'quarterly') return 3;
+  if (entry.frequency === 'every_n_months') return Math.min(24, Math.max(2, Math.round(entry.intervalMonths ?? 2)));
+  return null;
+}
+
+/** Every due date of `entry` from `from` to `to`, inclusive, oldest first. Due dates are the scheduled ones; see effectiveDue for a moved occurrence. */
 export function occurrencesBetween(entry: RecurringEntry, from: ISODate, to: ISODate): ISODate[] {
+  if (entry.endDate && entry.endDate < to) to = entry.endDate;
   if (to < from) return [];
   const start = entry.anchorDate && entry.anchorDate > from ? entry.anchorDate : from;
   const out: ISODate[] = [];
   const freq = entry.frequency ?? 'monthly';
+
+  if (freq === 'once') {
+    if (entry.anchorDate && entry.anchorDate >= from && entry.anchorDate <= to) out.push(entry.anchorDate);
+    return out;
+  }
+
+  const step = stepMonths(entry);
+  if (step && entry.anchorDate) {
+    const anchor = parse(entry.anchorDate);
+    const day = Math.min(31, Math.max(1, entry.dayOfMonth || anchor.d));
+    const a = parse(start);
+    const first = anchor.y * 12 + anchor.m - 1;
+    let k = Math.max(0, Math.floor((a.y * 12 + a.m - 1 - first) / step) - 1);
+    for (; ; k++) {
+      const idx = first + k * step;
+      const y = Math.floor(idx / 12);
+      const m = (idx % 12) + 1;
+      const date = isoDate(y, m, Math.min(day, lastDayOf(y, m)));
+      if (date > to) break;
+      if (date >= start) out.push(date);
+    }
+    return out;
+  }
 
   if ((freq === 'weekly' || freq === 'biweekly') && entry.anchorDate) {
     const step = freq === 'weekly' ? 7 : 14;
@@ -97,9 +128,17 @@ export function occurrenceState(entry: RecurringEntry, dueDate: ISODate, logged:
   return 'open';
 }
 
+/** The day an occurrence is actually due: its scheduled date, unless that one occurrence was moved. */
+export function effectiveDue(entry: Pick<RecurringEntry, 'rescheduled'>, dueDate: ISODate): ISODate {
+  return entry.rescheduled?.[dueDate] ?? dueDate;
+}
+
 export interface Occurrence {
   entry: RecurringEntry;
+  /** The scheduled due date: the occurrence's identity, never changed by rescheduling. */
   dueDate: ISODate;
+  /** When it is due now (differs from dueDate when the occurrence was rescheduled). */
+  effectiveDate: ISODate;
   status: 'overdue' | 'due today' | 'upcoming';
 }
 
@@ -113,18 +152,23 @@ export function openOccurrences(
   rows: Array<Pick<Expense | Income | Transfer, 'deleted' | 'date' | 'recurringId' | 'occurrence'>>,
   today: ISODate,
   until: ISODate,
+  /** Look back to this date instead of the start of this month (loans keep overdue payments visible until logged or skipped). */
+  since?: ISODate,
 ): Occurrence[] {
   const logged = indexLogged(rows);
-  const monthStart = `${today.slice(0, 7)}-01`;
+  const monthStart = since ?? `${today.slice(0, 7)}-01`;
   const out: Occurrence[] = [];
   for (const entry of entries) {
     if (entry.deleted) continue;
-    for (const dueDate of occurrencesBetween(entry, monthStart, until)) {
+    // A moved occurrence can be due after `until` or before the window; look a little wider and filter on the effective date.
+    for (const dueDate of occurrencesBetween(entry, addDays(monthStart, -62), addDays(until, 62))) {
       if (occurrenceState(entry, dueDate, logged) !== 'open') continue;
-      out.push({ entry, dueDate, status: dueDate < today ? 'overdue' : dueDate === today ? 'due today' : 'upcoming' });
+      const effectiveDate = effectiveDue(entry, dueDate);
+      if (effectiveDate < monthStart || effectiveDate > until) continue;
+      out.push({ entry, dueDate, effectiveDate, status: effectiveDate < today ? 'overdue' : effectiveDate === today ? 'due today' : 'upcoming' });
     }
   }
-  return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.entry.order - b.entry.order);
+  return out.sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate) || a.entry.order - b.entry.order);
 }
 
 export const FREQUENCY_LABELS: Record<NonNullable<RecurringEntry['frequency']>, string> = {
@@ -132,6 +176,9 @@ export const FREQUENCY_LABELS: Record<NonNullable<RecurringEntry['frequency']>, 
   yearly: 'Yearly',
   weekly: 'Weekly',
   biweekly: 'Every 2 weeks',
+  quarterly: 'Every 3 months',
+  every_n_months: 'Every few months',
+  once: 'One time',
 };
 
 /** "Monthly on the 15th", "Yearly on Mar 3", "Every 2 weeks". */
@@ -141,6 +188,13 @@ export function describeSchedule(entry: RecurringEntry, locale = 'en-US'): strin
     if (!entry.anchorDate) return FREQUENCY_LABELS[freq];
     const weekday = new Date(`${entry.anchorDate}T00:00:00`).toLocaleDateString(locale, { weekday: 'long' });
     return `${FREQUENCY_LABELS[freq]} on ${weekday}`;
+  }
+  if (freq === 'once') {
+    return entry.anchorDate ? `Once on ${new Date(`${entry.anchorDate}T00:00:00`).toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' })}` : 'One time';
+  }
+  if (freq === 'quarterly' || freq === 'every_n_months') {
+    const n = stepMonths(entry) ?? 3;
+    return `Every ${n} months on the ${ordinal(entry.dayOfMonth || Number(entry.anchorDate?.slice(8, 10) ?? 1))}`;
   }
   if (freq === 'yearly') {
     const month = new Date(2001, Math.min(12, Math.max(1, entry.monthOfYear ?? 1)) - 1, 1).toLocaleDateString(locale, { month: 'short' });
