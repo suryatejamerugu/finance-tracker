@@ -57,8 +57,8 @@ Skips are intentional: two viewport-only checks, the WebGL check on phone, and t
    only investments logged in the app and paid from an account you track. Linked bank transactions
    keep their own category unless you choose "counts as investing". Past entries and money from
    untracked accounts have no effect on balances or budgets. I added an (i) note on the budget that
-   shows how much was recorded and how much isn't counted. Should linked or untracked contributions
-   count toward the Investment budget instead? That changes budget rules, so it needs your decision.
+   shows how much was recorded and how much isn't counted. **Decided December 30, 2026: keep the
+   current rule.** Linked and untracked contributions do not count toward the Investment budget.
 2. **Past loan payments affected by AUD-04.** Any loan payment entered through New transfer before
    this fix lost its interest split. It cannot be recovered automatically. Those payments appear in
    the loan's Payments tab without a confirmed principal; edit each one to re-enter the split.
@@ -88,7 +88,7 @@ PASS means exercised by an automated test or a recorded run. NOT TESTED means no
 | Transfers keep total cash; card payments are not spending (300 random sequences) | PASS | `scenario.test.mjs` |
 | Refunds are not income; spending is net of refunds | PASS | `scenario.test.mjs`, `pdfText.test.mjs` |
 | Categories: idempotent setup, merges, chains | PASS | existing suites, `audit.test.mjs` |
-| Budgets | PASS (policy question above) | `audit.test.mjs` |
+| Budgets | PASS (current investment rule kept) | `audit.test.mjs` |
 | Transaction lifecycle and validation (edit, delete, reload, double save, negative, malformed) | PASS | `e2e/scenario.spec.ts`, `e2e/transactions.spec.ts` |
 | Loans, history, simulator never writes | PASS | existing suites |
 | Investments (deposit + buy counted once, recurring once per date, reconcile) | PASS | existing suites |
@@ -116,6 +116,5 @@ PASS means exercised by an automated test or a recorded run. NOT TESTED means no
 
 ## Release recommendation
 
-**READY WITH DOCUMENTED LIMITATIONS.** Merge after you review this branch, decide question 1, and
-re-enter the affected loan splits (question 2). After deploying, check Drive sign-in on a deploy
+**READY WITH DOCUMENTED LIMITATIONS.** Merge after you review this branch and re-enter the affected loan splits (question 2). After deploying, check Drive sign-in on a deploy
 preview before enforcing the CSP. This does not mean the app is free of bugs.
