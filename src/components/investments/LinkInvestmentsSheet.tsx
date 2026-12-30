@@ -6,6 +6,8 @@ import { linkTransactions } from '../../lib/investmentStore';
 import { parseAmount } from '../../lib/money';
 import { Sheet } from '../Sheet';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { ASSET_KINDS } from '../../lib/investmentAssets';
+import { AssetPicker, assetRefOf, NO_ASSET_VALUE, type AssetValue } from './AssetPicker';
 import { centsToInput, dateLabel, ErrorText, FIELD, MoneyInput, PRIMARY, SECONDARY, type InvestUIData, type Money } from './shared';
 
 const LINK_KINDS: InvestmentActivityKind[] = ['invest', 'deposit', 'contribution', 'withdrawal', 'fee', 'dividend'];
@@ -14,6 +16,7 @@ interface RowDraft {
   kind: InvestmentActivityKind;
   amount: string;
   typeId: string;
+  asset: AssetValue;
 }
 
 const keyOf = (c: Pick<LinkCandidate, 'table' | 'id'>) => `${c.table}:${c.id}`;
@@ -52,6 +55,8 @@ export function LinkInvestmentsSheet({
   const [selected, setSelected] = useState<string[]>(preselect ?? []);
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
   const [typeAll, setTypeAll] = useState('');
+  const [assetAll, setAssetAll] = useState<AssetValue>(NO_ASSET_VALUE);
+  const assets = useMemo(() => (data.investmentAssets ?? []).filter((a) => !a.deleted), [data.investmentAssets]);
   const [reclassify, setReclassify] = useState(false);
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
@@ -77,6 +82,7 @@ export function LinkInvestmentsSheet({
     kind: c.table === 'incomes' ? 'dividend' : c.direction === 'in' ? 'withdrawal' : 'invest',
     amount: platform && c.currency === platform.currency ? centsToInput(c.amount) : '',
     typeId: '',
+    asset: NO_ASSET_VALUE,
   });
   const draftOf = (c: LinkCandidate) => drafts[keyOf(c)] ?? initial(c);
   const toggle = (c: LinkCandidate) => {
@@ -93,7 +99,9 @@ export function LinkInvestmentsSheet({
 
   const finalDrafts: LinkDraft[] = chosen.map((c) => {
     const d = draftOf(c);
-    return { table: c.table, id: c.id, kind: d.kind, amount: parseAmount(d.amount) ?? 0, allocated: null, typeId: d.typeId || typeAll || null, asset: '', reclassify };
+    const asset = d.asset.kind !== 'none' ? d.asset : assetAll;
+    const typeId = d.typeId || typeAll || null;
+    return { table: c.table, id: c.id, kind: d.kind, amount: parseAmount(d.amount) ?? 0, allocated: null, typeId, asset: '', assetRef: ASSET_KINDS.has(d.kind) ? assetRefOf(asset, typeId) : null, reclassify };
   });
   const missing = finalDrafts.filter((d) => !(d.amount > 0)).length;
   const preview = platform ? linkPreview(finalDrafts, candidates, platform.id, data.investmentActivities) : null;
@@ -262,6 +270,12 @@ export function LinkInvestmentsSheet({
                       ))}
                     </select>
                   </label>
+                  <div className="flex min-w-[260px] flex-1 items-start gap-2 text-[12.5px] text-muted">
+                    <span className="mt-2 shrink-0">Asset for all</span>
+                    <div className="min-w-0 flex-1">
+                      <AssetPicker assets={assets} types={types} value={assetAll} onChange={setAssetAll} typeId={typeAll || null} label="Asset for all" compact placeholder="Optional, for example Apple" />
+                    </div>
+                  </div>
                 </div>
                 <ul className="divide-y divide-rule rounded-2xl border border-rule">
                   {chosen.map((c) => {
@@ -293,6 +307,11 @@ export function LinkInvestmentsSheet({
                         <span className="w-full sm:w-36" title={cross ? `In ${platform!.currency}, what reached the platform` : undefined}>
                           <MoneyInput value={d.amount} onChange={(v) => setDraft(c, { amount: v })} currency={platform?.currency ?? c.currency} ariaLabel={`Amount in ${platform?.currency ?? c.currency} for ${c.name}`} invalid={cross && !d.amount.trim() ? true : undefined} />
                         </span>
+                        {ASSET_KINDS.has(d.kind) && (
+                          <div className="sm:col-span-4">
+                            <AssetPicker assets={assets} types={types} value={d.asset} onChange={(v) => setDraft(c, { asset: v })} typeId={d.typeId || typeAll || null} label={`Asset for ${c.name}`} compact placeholder={assetAll.kind !== 'none' ? 'Same as all' : 'Asset (optional)'} />
+                          </div>
+                        )}
                       </li>
                     );
                   })}

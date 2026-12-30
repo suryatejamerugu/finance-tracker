@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { InvestmentPlatform, PlatformType } from '../../types';
 import { PLATFORM_TYPES } from '../../types';
 import { defaultInvestmentCategory, duplicatePlatform, PLATFORM_TYPE_META } from '../../lib/investments';
@@ -9,20 +9,35 @@ import { Sheet } from '../Sheet';
 import { IconPicker } from '../Pickers';
 import { ErrorText, FIELD, Field, PRIMARY, SECONDARY, type InvestUIData } from './shared';
 
-/** Add or edit an investment platform. Nothing is created until you save. */
+export type PlatformFocus = 'name' | 'look' | 'account';
+
+/** Add or edit an investment platform. Nothing is created until you save. `focus` opens an edit at one part (rename, icon and color, wallet account). */
 export function PlatformFormSheet({
   data,
   editing,
   defaultCurrency,
+  focus,
   onClose,
   onSaved,
 }: {
   data: InvestUIData;
   editing: InvestmentPlatform | null;
   defaultCurrency: string;
+  focus?: PlatformFocus;
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
+  const lookRef = useRef<HTMLDivElement>(null);
+  const accountRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (focus === 'look') {
+      lookRef.current?.scrollIntoView({ block: 'center' });
+      lookRef.current?.querySelector<HTMLElement>('button')?.focus();
+    } else if (focus === 'account') {
+      accountRef.current?.scrollIntoView({ block: 'center' });
+      accountRef.current?.focus();
+    }
+  }, [focus]);
   const live = data.investmentPlatforms.filter((p) => !p.deleted);
   const [name, setName] = useState(editing?.name ?? '');
   const [accountName, setAccountName] = useState(editing?.accountName ?? '');
@@ -59,7 +74,7 @@ export function PlatformFormSheet({
     }
   }
 
-  const title = editing ? `Edit ${editing.name}` : 'Add a platform';
+  const title = !editing ? 'Add a platform' : focus === 'name' ? `Rename ${editing.name}` : focus === 'look' ? `Icon and color for ${editing.name}` : focus === 'account' ? `Wallet account for ${editing.name}` : `Edit ${editing.name}`;
   return (
     <Sheet onClose={onClose} ariaLabel={title} variant="sheet" surfaceClassName="flex w-full max-w-xl flex-col max-h-[94dvh]">
       {(close) => (
@@ -77,7 +92,7 @@ export function PlatformFormSheet({
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Platform name" hint={dup ? <span className="text-over">{dup.name} already exists{dup.status === 'archived' ? ' (archived)' : ''}.</span> : undefined}>
-                <input className={FIELD} value={name} onChange={(e) => setName(e.target.value)} placeholder="For example: Robinhood" maxLength={60} required autoFocus aria-invalid={!!dup} />
+                <input className={FIELD} value={name} onChange={(e) => setName(e.target.value)} placeholder="For example: Robinhood" maxLength={60} required autoFocus={!focus || focus === 'name'} aria-invalid={!!dup} aria-label="Platform name" />
               </Field>
               <Field label="Account name (optional)" hint="To tell two accounts at one platform apart.">
                 <input className={FIELD} value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="For example: Roth IRA" maxLength={60} />
@@ -105,7 +120,7 @@ export function PlatformFormSheet({
                 className="sm:col-span-2"
                 hint={account ? `Money you put in or take out moves ${account.name}'s balance.` : 'Leave empty if you don’t track the platform’s balance in your wallet. Your funding account still goes down when you invest.'}
               >
-                <select className={FIELD} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <select ref={accountRef} className={FIELD} value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="Wallet account">
                   <option value="">None</option>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -127,7 +142,7 @@ export function PlatformFormSheet({
                 </select>
               </Field>
             </div>
-            <div className="rounded-2xl border border-rule p-4">
+            <div ref={lookRef} className="rounded-2xl border border-rule p-4">
               <span className="mb-2 block text-[12.5px] text-muted">Icon and color</span>
               <IconPicker value={shownIcon} onChange={setIcon} color={color} label="Platform icon" />
               <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Color">
@@ -147,6 +162,7 @@ export function PlatformFormSheet({
             <Field label="Notes (optional)">
               <textarea className={FIELD} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} />
             </Field>
+            {editing && <p className="text-[11.5px] text-faint">Renaming updates the name everywhere. Changing the wallet account applies to new records; past transactions keep their accounts.</p>}
             <p className="text-[11.5px] text-faint">No sign-in or account numbers are needed. Nothing is sent anywhere.</p>
             <ErrorText>{error}</ErrorText>
           </div>

@@ -908,7 +908,7 @@ export function renderInvestmentStatementPdf(model: StatementModel, opts: LoanSt
       day(r.activity.date),
       t(r.label),
       t(r.platform),
-      t([r.type, r.activity.asset].filter(Boolean).join(' · ')),
+      t([r.type, r.asset].filter(Boolean).join(' · ')),
       money(r.activity.amount, r.activity.currency),
       r.activity.fees ? money(r.activity.fees, r.activity.currency) : '',
       t(r.account),
@@ -922,6 +922,37 @@ export function renderInvestmentStatementPdf(model: StatementModel, opts: LoanSt
   if (!model.rows.length) {
     font('normal', 9, MUTED);
     text('No investment activity in this period.', M, (doc.lastAutoTable?.finalY ?? y) + 8);
+  }
+  if (model.assets.length) {
+    let ay = (doc.lastAutoTable?.finalY ?? y) + 10;
+    if (ay > H - 40) {
+      doc.addPage();
+      ay = TOP;
+    }
+    font('bold', 10, INK);
+    text('Recorded purchases by asset', M, ay);
+    font('normal', 7.5, MUTED);
+    text('What was paid in for each asset. Not what it is worth.', M, ay + 4.5);
+    autoTable(doc, {
+      margin: { top: TOP, bottom: 18, left: M, right: M },
+      styles: { font: FONT, fontSize: 7.6, textColor: INK, lineColor: RULE, lineWidth: 0.1, cellPadding: 1.5, overflow: 'linebreak' as const },
+      headStyles: { font: FONT, fontStyle: 'bold' as const, fillColor: P.headFill, textColor: P.headInk },
+      alternateRowStyles: P.zebra ? { fillColor: P.zebra } : {},
+      startY: ay + 7,
+      head: [['Asset', 'Recorded invested', 'Purchases', 'Platforms', 'First', 'Most recent']],
+      body: model.assets.map((a) => [
+        t(a.ticker ? `${a.name} (${a.ticker})` : a.name),
+        money(a.invested, a.currency),
+        String(a.count),
+        t(a.platformNames.join(', ')),
+        a.first ? day(a.first) : '',
+        a.last ? day(a.last) : '',
+      ]),
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right', cellWidth: 18 } },
+      didParseCell: (d) => {
+        if (d.section === 'head' && (d.column.index === 1 || d.column.index === 2)) d.cell.styles.halign = 'right';
+      },
+    });
   }
 
   const pages = doc.getNumberOfPages();

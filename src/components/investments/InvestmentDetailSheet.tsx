@@ -3,6 +3,10 @@ import {
   Archive,
   ArrowDown,
   ArrowUp,
+  Brush,
+  Combine,
+  Type as TypeIcon,
+  Wallet,
   CalendarClock,
   Download,
   FileText,
@@ -23,12 +27,16 @@ import {
   X,
 } from 'lucide-react';
 import type { InvestmentActivityKind, InvestmentPlatform, ISODate, RecurringEntry } from '../../types';
+import { assetIndex, assetSummaries, distinctAssetCount, NO_ASSET, partFor } from '../../lib/investmentAssets';
+import { AssetDetailSheet, AssetFormSheet, AssetTable, RemovePlatformSheet } from './InvestmentManage';
+import type { PlatformFocus } from './PlatformFormSheet';
 import {
   ACTIVITY_LABELS,
   activityRows,
   byFundingAccount,
   byPlatform,
   byType,
+  figuresByCurrency,
   INVESTMENT_ACTIVITY_KINDS_LIST,
   investmentTypeList,
   liveActivities,
@@ -39,7 +47,7 @@ import {
   type InvestmentOverview,
   type ResolvedType,
 } from '../../lib/investments';
-import { deleteActivity, deletePlatform, removeType, reorderPlatforms, setPlatformStatus, showType, unlinkBatch } from '../../lib/investmentStore';
+import { deleteActivity, removeType, reorderPlatforms, setPlatformStatus, showType, unlinkBatch } from '../../lib/investmentStore';
 import { setOccurrenceSkipped, softDelete } from '../../lib/store';
 import { rescheduleOccurrence } from '../../lib/loanStore';
 import { addDays, describeSchedule, openOccurrences } from '../../lib/recurrence';
@@ -48,10 +56,11 @@ import { Sheet } from '../Sheet';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { CumulativeChart, MonthlyChart } from './InvestmentCharts';
 import { RecurringInvestmentSheet, TypeFormSheet } from './InvestmentDialogs';
-import { BarList, dateLabel, downloadText, ErrorText, FIELD, PlatformIcon, PRIMARY, RECORDED_NOTE, SMALL, Stat, TileIcon, type InvestUIData, type Money } from './shared';
+import { ActionMenu, BarList, dateLabel, downloadText, ErrorText, FIELD, PlatformIcon, PRIMARY, RECORDED_NOTE, SMALL, Stat, TileIcon, type InvestUIData, type Money } from './shared';
 import type { LogRequest } from './LogInvestmentSheet';
 
 export type InvestTab = 'overview' | 'platforms' | 'activity' | 'breakdown' | 'recurring' | 'statement';
+export type BreakdownView = 'period' | 'platform' | 'type' | 'asset' | 'account' | 'currency';
 
 export default function InvestmentDetailSheet({
   data,
@@ -70,6 +79,8 @@ export default function InvestmentDetailSheet({
   onExportPdf,
   onChanged,
   onDismissLinked,
+  onToast,
+  initialView,
 }: {
   data: InvestUIData;
   overview: InvestmentOverview;
@@ -82,13 +93,19 @@ export default function InvestmentDetailSheet({
   onClose: () => void;
   onLog: (req: LogRequest) => void;
   onAddPlatform: () => void;
-  onEditPlatform: (p: InvestmentPlatform) => void;
+  onEditPlatform: (p: InvestmentPlatform, focus?: PlatformFocus) => void;
   onLink: (platformId?: string) => void;
   onExportPdf: (platformId: string | null, from: ISODate | '', to: ISODate | '') => void;
   onChanged: () => void;
   onDismissLinked: () => void;
+  onToast?: (message: string) => void;
+  initialView?: BreakdownView;
 }) {
   const [tab, setTab] = useState<InvestTab>(initialTab);
+  const [view, setView] = useState<BreakdownView>(initialView ?? 'period');
+  const [assetKey, setAssetKey] = useState<string | null>(null);
+  const [addingAsset, setAddingAsset] = useState(false);
+  const [removing, setRemoving] = useState<{ platform: InvestmentPlatform; mode: 'delete' | 'merge' } | null>(null);
   const [menu, setMenu] = useState(false);
   const [platformFilter, setPlatformFilter] = useState(platformId ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -171,7 +188,7 @@ export default function InvestmentDetailSheet({
                 ]}
               />
             </div>
-            {currencies.length > 1 && (tab === 'overview' || tab === 'breakdown') && (
+            {currencies.length > 1 && (tab === 'overview' || (tab === 'breakdown' && view !== 'asset' && view !== 'currency' && view !== 'account')) && (
               <SegmentedControl ariaLabel="Currency" size="xs" value={currency} onChange={setCurrency} options={currencies.map((c) => ({ value: c, label: c }))} />
             )}
           </div>
@@ -180,7 +197,23 @@ export default function InvestmentDetailSheet({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 sm:px-6">
-            {tab === 'overview' && <OverviewTab data={data} overview={overview} types={types} currency={currency} currencies={currencies} money={money} m={m} locale={locale} />}
+            {tab === 'overview' && (
+              <OverviewTab
+                data={data}
+                overview={overview}
+                types={types}
+                currency={currency}
+                currencies={currencies}
+                money={money}
+                m={m}
+                locale={locale}
+                onOpenAsset={setAssetKey}
+                onAllAssets={() => {
+                  setView('asset');
+                  setTab('breakdown');
+                }}
+              />
+            )}
             {tab === 'platforms' && (
               <PlatformsTab
                 data={data}
@@ -190,6 +223,7 @@ export default function InvestmentDetailSheet({
                 locale={locale}
                 onLog={(id) => onLog({ platformId: id })}
                 onEdit={onEditPlatform}
+                onRemove={(platform, mode) => setRemoving({ platform, mode })}
                 onAdd={onAddPlatform}
                 onShowActivity={(id) => {
                   setPlatformFilter(id);
@@ -217,10 +251,51 @@ export default function InvestmentDetailSheet({
                 run={run}
               />
             )}
-            {tab === 'breakdown' && <BreakdownTab data={data} overview={overview} types={types} currency={currency} money={money} m={m} locale={locale} hidden={hidden} />}
+            {tab === 'breakdown' && (
+              <BreakdownTab data={data} overview={overview} types={types} currency={currency} money={money} m={m} locale={locale} hidden={hidden} view={view} setView={setView} onOpenAsset={setAssetKey} onAddAsset={() => setAddingAsset(true)} />
+            )}
             {tab === 'recurring' && <RecurringTab data={data} money={money} locale={locale} onLog={(entryId, dueDate) => onLog({ entryId, dueDate })} run={run} onChanged={onChanged} />}
             {tab === 'statement' && <StatementTab data={data} money={money} locale={locale} platformId={platformFilter} onExportPdf={onExportPdf} />}
           </div>
+          {removing && (
+            <RemovePlatformSheet
+              data={data}
+              platform={removing.platform}
+              mode={removing.mode}
+              onClose={() => setRemoving(null)}
+              onDone={(msg) => {
+                onChanged();
+                onToast?.(msg);
+              }}
+            />
+          )}
+          {assetKey !== null && (
+            <AssetDetailSheet
+              key={assetKey}
+              data={data}
+              assetKey={assetKey}
+              types={types}
+              money={money}
+              locale={locale}
+              hidden={hidden}
+              onClose={() => setAssetKey(null)}
+              onEditActivity={(id) => onLog({ editingId: id })}
+              onChanged={onChanged}
+              onToast={onToast}
+            />
+          )}
+          {addingAsset && (
+            <AssetFormSheet
+              data={data}
+              types={types}
+              editing={null}
+              onClose={() => setAddingAsset(false)}
+              onSaved={(_, msg) => {
+                onChanged();
+                onToast?.(msg);
+              }}
+            />
+          )}
         </>
       )}
     </Sheet>
@@ -240,11 +315,35 @@ function MenuItem({ icon, children, onClick, danger, disabled }: { icon: React.R
 
 /* --------------------------------- Overview -------------------------------- */
 
-function OverviewTab({ data, overview, types, currency, currencies, money, m, locale }: { data: InvestUIData; overview: InvestmentOverview; types: ResolvedType[]; currency: string; currencies: string[]; money: Money; m: (c: number, cur?: string) => string; locale: string }) {
+function OverviewTab({
+  data,
+  overview,
+  types,
+  currency,
+  currencies,
+  money,
+  m,
+  locale,
+  onOpenAsset,
+  onAllAssets,
+}: {
+  data: InvestUIData;
+  overview: InvestmentOverview;
+  types: ResolvedType[];
+  currency: string;
+  currencies: string[];
+  money: Money;
+  m: (c: number, cur?: string) => string;
+  locale: string;
+  onOpenAsset: (key: string) => void;
+  onAllAssets: () => void;
+}) {
   const f: Figures | undefined = overview.all.get(currency);
   const month = overview.month.get(currency);
   const year = overview.year.get(currency);
   const acts = liveActivities(data);
+  const assetCount = distinctAssetCount(acts, data.investmentAssets);
+  const topAssets = assetSummaries(acts, data.investmentAssets).filter((s) => s.currency === currency && s.key && s.invested > 0).slice(0, 5);
   const [rate, setRate] = useState('');
   const [rateDate, setRateDate] = useState(todayISO());
   const others = currencies.filter((c) => c !== currency && overview.all.has(c));
@@ -263,6 +362,7 @@ function OverviewTab({ data, overview, types, currency, currencies, money, m, lo
         <Stat label="This month" value={m(month?.putIn ?? 0)} hint="Money put in this calendar month." />
         <Stat label="This year" value={m(year?.putIn ?? 0)} hint="Money put in since January 1." />
         <Stat label="Active platforms" value={String(overview.activePlatforms)} />
+        <Stat label="Assets" value={String(assetCount)} hint="Different assets with recorded activity." />
         <Stat label="Fees" value={m(f?.fees ?? 0)} hint="Counted as spending when paid from a tracked account." />
         {(f?.dividends ?? 0) > 0 && <Stat label="Dividends and interest recorded" value={m(f!.dividends)} hint="Only what you entered. Not a return figure." />}
       </dl>
@@ -275,6 +375,35 @@ function OverviewTab({ data, overview, types, currency, currencies, money, m, lo
         <section className="rounded-2xl border border-rule p-4">
           <h3 className="mb-3 text-[13px] font-medium text-ink">Net contributions by platform</h3>
           <BarList rows={byPlatform(overview.platforms, currency)} money={money} currency={currency} />
+        </section>
+        <section className="rounded-2xl border border-rule p-4 md:col-span-2">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="text-[13px] font-medium text-ink">Top assets by recorded purchases</h3>
+            <button type="button" className="text-[12px] font-medium text-brand hover:underline" onClick={onAllAssets}>
+              All assets
+            </button>
+          </div>
+          {topAssets.length ? (
+            <ul className="grid gap-x-6 gap-y-1 text-[12.5px] sm:grid-cols-2">
+              {topAssets.map((a) => {
+                const t = a.typeId ? types.find((x) => x.id === a.typeId) : null;
+                return (
+                  <li key={a.key}>
+                    <button type="button" onClick={() => onOpenAsset(a.key)} className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-raised/40">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: t?.color ?? 'var(--color-rule)' }} aria-hidden="true" />
+                        <span className="truncate text-ink">{a.name}</span>
+                        {a.ticker && <span className="num text-faint">{a.ticker}</span>}
+                      </span>
+                      <span className="num shrink-0 font-medium text-ink">{money(a.invested, a.currency)}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="py-1 text-[12.5px] text-faint">Choose an asset when you log an investment to see what you bought here.</p>
+          )}
         </section>
       </div>
 
@@ -322,6 +451,7 @@ function PlatformsTab({
   locale,
   onLog,
   onEdit,
+  onRemove,
   onAdd,
   onShowActivity,
   run,
@@ -332,7 +462,8 @@ function PlatformsTab({
   money: Money;
   locale: string;
   onLog: (id: string) => void;
-  onEdit: (p: InvestmentPlatform) => void;
+  onEdit: (p: InvestmentPlatform, focus?: PlatformFocus) => void;
+  onRemove: (p: InvestmentPlatform, mode: 'delete' | 'merge') => void;
   onAdd: () => void;
   onShowActivity: (id: string) => void;
   run: (fn: () => Promise<unknown>) => Promise<void>;
@@ -386,7 +517,7 @@ function PlatformsTab({
                       </div>
                     </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5 pl-[52px]">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-[52px]">
                     {p.platform.status === 'active' && (
                       <button type="button" className={SMALL} onClick={() => onLog(p.platform.id)} aria-label={`Log on ${p.platform.name}`}>
                         <Plus size={12} aria-hidden="true" /> Log
@@ -395,31 +526,24 @@ function PlatformsTab({
                     <button type="button" className={SMALL} onClick={() => onShowActivity(p.platform.id)} aria-label={`Activity on ${p.platform.name}`}>
                       Activity
                     </button>
-                    <button type="button" className={SMALL} onClick={() => onEdit(p.platform)} aria-label={`Edit ${p.platform.name}`}>
-                      <Pencil size={12} aria-hidden="true" /> Edit
-                    </button>
-                    {p.platform.status === 'active' ? (
-                      <>
-                        <button type="button" className={SMALL} onClick={() => move(p.platform.id, -1)} disabled={i === 0} aria-label={`Move ${p.platform.name} up`}>
-                          <ArrowUp size={12} aria-hidden="true" />
-                        </button>
-                        <button type="button" className={SMALL} onClick={() => move(p.platform.id, 1)} disabled={i === g.list.length - 1} aria-label={`Move ${p.platform.name} down`}>
-                          <ArrowDown size={12} aria-hidden="true" />
-                        </button>
-                        <button type="button" className={SMALL} onClick={() => void run(() => setPlatformStatus(p.platform.id, 'archived'))} aria-label={`Archive ${p.platform.name}`}>
-                          <Archive size={12} aria-hidden="true" /> Archive
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" className={SMALL} onClick={() => void run(() => setPlatformStatus(p.platform.id, 'active'))} aria-label={`Restore ${p.platform.name}`}>
-                        <RotateCcw size={12} aria-hidden="true" /> Restore
-                      </button>
-                    )}
-                    {p.all.count === 0 && (
-                      <button type="button" className={`${SMALL} text-over`} onClick={() => void run(() => deletePlatform(p.platform.id))}>
-                        <Trash2 size={12} aria-hidden="true" /> Remove
-                      </button>
-                    )}
+                    <span className="ml-auto" />
+                    <ActionMenu
+                      label={`Manage ${p.platform.name}`}
+                      items={[
+                        { label: 'Edit details', icon: <Pencil size={14} />, onSelect: () => onEdit(p.platform) },
+                        { label: 'Rename', icon: <TypeIcon size={14} />, onSelect: () => onEdit(p.platform, 'name') },
+                        { label: 'Change icon and color', icon: <Brush size={14} />, onSelect: () => onEdit(p.platform, 'look') },
+                        { label: 'Change wallet account', icon: <Wallet size={14} />, onSelect: () => onEdit(p.platform, 'account') },
+                        p.platform.status === 'active' && { label: 'Move up', icon: <ArrowUp size={14} />, disabled: i === 0, onSelect: () => move(p.platform.id, -1) },
+                        p.platform.status === 'active' && { label: 'Move down', icon: <ArrowDown size={14} />, disabled: i === g.list.length - 1, onSelect: () => move(p.platform.id, 1) },
+                        { label: '', divider: true },
+                        p.platform.status === 'active'
+                          ? { label: 'Archive', icon: <Archive size={14} />, onSelect: () => void run(() => setPlatformStatus(p.platform.id, 'archived')) }
+                          : { label: 'Restore', icon: <RotateCcw size={14} />, onSelect: () => void run(() => setPlatformStatus(p.platform.id, 'active')) },
+                        { label: 'Merge into another platform', icon: <Combine size={14} />, onSelect: () => onRemove(p.platform, 'merge'), disabled: !data.investmentPlatforms.some((x) => !x.deleted && x.id !== p.platform.id && x.currency === p.platform.currency), hint: `Needs another ${p.platform.currency} platform.` },
+                        { label: 'Delete platform', icon: <Trash2 size={14} />, danger: true, onSelect: () => onRemove(p.platform, 'delete') },
+                      ]}
+                    />
                   </div>
                 </li>
               ))}
@@ -497,6 +621,9 @@ function ActivityTab({
   const [q, setQ] = useState('');
   const [typeF, setTypeF] = useState('');
   const [kindF, setKindF] = useState<InvestmentActivityKind | ''>('');
+  const [assetF, setAssetF] = useState<string | null>(null);
+  const index = useMemo(() => assetIndex(data.investmentAssets), [data.investmentAssets]);
+  const assetOptions = useMemo(() => assetSummaries(liveActivities(data), data.investmentAssets).filter((s, i, all) => all.findIndex((x) => x.key === s.key) === i), [data]);
   const [curF, setCurF] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -509,10 +636,11 @@ function ActivityTab({
         (!platformFilter || r.activity.platformId === platformFilter || r.activity.toPlatformId === platformFilter) &&
         (!typeF || r.activity.typeId === typeF) &&
         (!kindF || r.activity.kind === kindF) &&
+        (assetF === null || partFor(r.activity, assetF, index) != null) &&
         (!curF || r.activity.currency === curF) &&
         (!from || r.activity.date >= from) &&
         (!to || r.activity.date <= to) &&
-        (!needle || `${r.platform} ${r.type} ${r.activity.asset} ${r.account} ${r.activity.note} ${r.activity.reference ?? ''} ${r.tx ?? ''}`.toLowerCase().includes(needle)),
+        (!needle || `${r.platform} ${r.type} ${r.asset} ${r.account} ${r.activity.note} ${r.activity.reference ?? ''} ${r.tx ?? ''}`.toLowerCase().includes(needle)),
     )
     .sort((a, b) => (sort === 'date-asc' ? a.activity.date.localeCompare(b.activity.date) : sort === 'amount-desc' ? b.activity.amount - a.activity.amount : sort === 'amount-asc' ? a.activity.amount - b.activity.amount : 0));
   const currencies = [...new Set(all.map((r) => r.activity.currency))];
@@ -535,13 +663,13 @@ function ActivityTab({
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-[200px] flex-1">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" aria-hidden="true" />
-          <input className={`${FIELD} pl-8 text-[13.5px]`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search platform, asset, account or note" aria-label="Search investment activity" />
+          <input className={`${FIELD} pl-8 text-[13.5px]`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search platform, asset, ticker, account or note" aria-label="Search investment activity" />
         </label>
         <button type="button" onClick={onLink} className={SMALL}>
           <Link2 size={13} aria-hidden="true" /> Link transactions
         </button>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
         <select className={`${FIELD} text-[12.5px]`} value={platformFilter} onChange={(e) => setPlatformFilter(e.target.value)} aria-label="Platform">
           <option value="">All platforms</option>
           {platforms.map((p) => (
@@ -555,6 +683,14 @@ function ActivityTab({
           {types.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
+            </option>
+          ))}
+        </select>
+        <select className={`${FIELD} text-[12.5px]`} value={assetF ?? '__all'} onChange={(e) => setAssetF(e.target.value === '__all' ? null : e.target.value)} aria-label="Asset">
+          <option value="__all">All assets</option>
+          {assetOptions.map((a) => (
+            <option key={a.key || '__none'} value={a.key}>
+              {a.key ? `${a.name}${a.ticker ? ` (${a.ticker})` : ''}` : NO_ASSET}
             </option>
           ))}
         </select>
@@ -622,7 +758,15 @@ function ActivityTab({
                   ) : (
                     <span className="text-faint">—</span>
                   )}
-                  {r.activity.asset && <span className="block text-faint">{r.activity.asset}{r.activity.quantity != null ? ` · ${r.activity.quantity}` : ''}</span>}
+                  {r.asset ? (
+                    <span className="block text-muted">
+                      {r.activity.allocations?.length ? <span className="text-faint">Split: </span> : null}
+                      {r.asset}
+                      {r.activity.quantity != null ? <span className="text-faint"> · {r.activity.quantity}</span> : ''}
+                    </span>
+                  ) : ['invest', 'buy', 'contribution', 'sale'].includes(r.activity.kind) ? (
+                    <span className="block text-[11.5px] text-faint">{NO_ASSET}</span>
+                  ) : null}
                 </td>
                 <td className={`num whitespace-nowrap px-3 py-2 text-right font-medium ${outflow(r.activity.kind) ? 'text-amber' : 'text-ink'}`}>{money(r.activity.amount, r.activity.currency)}</td>
                 <td className="px-3 py-2 text-muted">{r.account || <span className="text-faint">—</span>}</td>
@@ -670,8 +814,35 @@ function ActivityTab({
 
 /* --------------------------------- Breakdown ------------------------------- */
 
-function BreakdownTab({ data, overview, types, currency, money, m, locale, hidden }: { data: InvestUIData; overview: InvestmentOverview; types: ResolvedType[]; currency: string; money: Money; m: (c: number, cur?: string) => string; locale: string; hidden: boolean }) {
+function BreakdownTab({
+  data,
+  overview,
+  types,
+  currency,
+  money,
+  m,
+  locale,
+  hidden,
+  view,
+  setView,
+  onOpenAsset,
+  onAddAsset,
+}: {
+  data: InvestUIData;
+  overview: InvestmentOverview;
+  types: ResolvedType[];
+  currency: string;
+  money: Money;
+  m: (c: number, cur?: string) => string;
+  locale: string;
+  hidden: boolean;
+  view: BreakdownView;
+  setView: (v: BreakdownView) => void;
+  onOpenAsset: (key: string) => void;
+  onAddAsset: () => void;
+}) {
   const [span, setSpan] = useState<'12' | '24' | 'all'>('12');
+  const [archivedAssets, setArchivedAssets] = useState(false);
   const acts = liveActivities(data);
   const today = todayISO();
   const inCur = acts.filter((a) => a.currency === currency);
@@ -680,54 +851,127 @@ function BreakdownTab({ data, overview, types, currency, money, m, locale, hidde
   const months = Array.from({ length: count }, (_, i) => shiftMonth(today.slice(0, 7), i - (count - 1)));
   const series = monthlySeries(acts, currency, months).map((r) => ({ ...r, label: shortMonthLabel(r.month, locale) }));
   const f = overview.all.get(currency);
-  const funding = byFundingAccount(acts.filter((a) => a.currency === currency), data.accounts);
+  const funding = byFundingAccount(acts, data.accounts);
+  const assetRows = assetSummaries(acts, data.investmentAssets).filter((r) => archivedAssets || !r.archived);
+  const hasArchived = (data.investmentAssets ?? []).some((a) => !a.deleted && a.status === 'archived');
+  const years = [...new Set(inCur.map((a) => a.date.slice(0, 4)))].sort().reverse();
+  const currencies = [...overview.all.keys()];
   return (
-    <div className="space-y-5 pt-2">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[12px] text-faint">Recorded cash contributions in {currency}. No market prices or performance.</p>
-        <SegmentedControl ariaLabel="Period" size="xs" value={span} onChange={setSpan} options={[{ value: '12', label: '12 months' }, { value: '24', label: '24 months' }, { value: 'all', label: 'All' }]} />
+    <div className="space-y-4 pt-2">
+      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <SegmentedControl
+          ariaLabel="Breakdown view"
+          size="xs"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'period', label: 'By period' },
+            { value: 'platform', label: 'Platform' },
+            { value: 'type', label: 'Type' },
+            { value: 'asset', label: 'Asset' },
+            { value: 'account', label: 'Funding account' },
+            { value: 'currency', label: 'Currency' },
+          ]}
+        />
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
+
+      {view === 'period' && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[12px] text-faint">Recorded cash contributions in {currency}. No market prices or performance.</p>
+            <SegmentedControl ariaLabel="Period" size="xs" value={span} onChange={setSpan} options={[{ value: '12', label: '12 months' }, { value: '24', label: '24 months' }, { value: 'all', label: 'All' }]} />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <section className="rounded-2xl border border-rule p-4">
+              <h3 className="mb-2 text-[13px] font-medium text-ink">Net contributions to date</h3>
+              <CumulativeChart rows={series} locale={locale} currency={currency} money={(c) => m(c)} hidden={hidden} />
+            </section>
+            <section className="rounded-2xl border border-rule p-4">
+              <h3 className="mb-2 text-[13px] font-medium text-ink">Put in and withdrawn each month</h3>
+              <MonthlyChart rows={series} locale={locale} currency={currency} money={(c) => m(c)} hidden={hidden} />
+            </section>
+            <section className="rounded-2xl border border-rule p-4">
+              <h3 className="mb-3 text-[13px] font-medium text-ink">Yours and from others</h3>
+              <BarList
+                rows={[
+                  { key: 'yours', label: 'From your accounts', color: 'var(--color-brand)', amount: f?.yours ?? 0 },
+                  { key: 'others', label: 'Employer and others', color: 'var(--color-accent)', amount: f?.fromOthers ?? 0 },
+                ].filter((r) => r.amount)}
+                money={money}
+                currency={currency}
+              />
+            </section>
+            <section className="rounded-2xl border border-rule p-4">
+              <h3 className="mb-3 text-[13px] font-medium text-ink">Put in and withdrawn</h3>
+              <BarList
+                rows={[
+                  { key: 'in', label: 'Money put in', color: 'var(--color-brand)', amount: f?.putIn ?? 0 },
+                  { key: 'out', label: 'Withdrawn', color: 'var(--color-amber)', amount: f?.withdrawn ?? 0 },
+                ].filter((r) => r.amount)}
+                money={money}
+                currency={currency}
+              />
+            </section>
+            <section className="rounded-2xl border border-rule p-4 md:col-span-2">
+              <h3 className="mb-2 text-[13px] font-medium text-ink">By year</h3>
+              <ul className="divide-y divide-rule text-[12.5px]">
+                {years.map((y) => {
+                  const yf = figuresByCurrency(inCur, (a) => a.date.startsWith(y)).get(currency);
+                  return (
+                    <li key={y} className="grid grid-cols-[4rem_1fr_1fr_1fr] gap-2 py-1.5">
+                      <span className="font-medium text-ink">{y}</span>
+                      <span className="num text-muted">{money(yf?.putIn ?? 0, currency)} in</span>
+                      <span className="num text-muted">{money(yf?.withdrawn ?? 0, currency)} out</span>
+                      <span className="num text-right font-medium text-ink">{money(yf?.net ?? 0, currency)} net</span>
+                    </li>
+                  );
+                })}
+                {!years.length && <li className="py-1.5 text-faint">Nothing recorded yet.</li>}
+              </ul>
+            </section>
+          </div>
+        </>
+      )}
+
+      {view === 'platform' && (
         <section className="rounded-2xl border border-rule p-4">
-          <h3 className="mb-2 text-[13px] font-medium text-ink">Net contributions to date</h3>
-          <CumulativeChart rows={series} locale={locale} currency={currency} money={(c) => m(c)} hidden={hidden} />
-        </section>
-        <section className="rounded-2xl border border-rule p-4">
-          <h3 className="mb-2 text-[13px] font-medium text-ink">Put in and withdrawn each month</h3>
-          <MonthlyChart rows={series} locale={locale} currency={currency} money={(c) => m(c)} hidden={hidden} />
-        </section>
-        <section className="rounded-2xl border border-rule p-4">
-          <h3 className="mb-3 text-[13px] font-medium text-ink">By platform</h3>
+          <h3 className="mb-1 text-[13px] font-medium text-ink">Net contributions by platform, {currency}</h3>
+          <p className="mb-3 text-[11.5px] text-faint">Put in minus withdrawn on each platform. Not what the holdings are worth.</p>
           <BarList rows={byPlatform(overview.platforms, currency)} money={money} currency={currency} />
         </section>
+      )}
+
+      {view === 'type' && (
         <section className="rounded-2xl border border-rule p-4">
-          <h3 className="mb-3 text-[13px] font-medium text-ink">By type</h3>
-          <BarList rows={byType(acts, types, currency)} money={money} currency={currency} />
+          <h3 className="mb-1 text-[13px] font-medium text-ink">Invested by type, {currency}</h3>
+          <p className="mb-3 text-[11.5px] text-faint">Purchases only. A split counts each part under its asset’s type.</p>
+          <BarList rows={byType(acts, types, currency, data.investmentAssets)} money={money} currency={currency} />
         </section>
+      )}
+
+      {view === 'asset' && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[12px] text-faint">Recorded purchases per asset. Not market value or what remains. Each currency is listed separately.</p>
+            <span className="flex items-center gap-2">
+              {hasArchived && (
+                <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                  <input type="checkbox" checked={archivedAssets} onChange={(e) => setArchivedAssets(e.target.checked)} /> Show archived
+                </label>
+              )}
+              <button type="button" className={SMALL} onClick={onAddAsset}>
+                <Plus size={12} aria-hidden="true" /> Add asset
+              </button>
+            </span>
+          </div>
+          <AssetTable rows={assetRows} data={data} types={types} money={money} locale={locale} onOpen={onOpenAsset} />
+        </section>
+      )}
+
+      {view === 'account' && (
         <section className="rounded-2xl border border-rule p-4">
-          <h3 className="mb-3 text-[13px] font-medium text-ink">Yours and from others</h3>
-          <BarList
-            rows={[
-              { key: 'yours', label: 'From your accounts', color: 'var(--color-brand)', amount: f?.yours ?? 0 },
-              { key: 'others', label: 'Employer and others', color: 'var(--color-accent)', amount: f?.fromOthers ?? 0 },
-            ].filter((r) => r.amount)}
-            money={money}
-            currency={currency}
-          />
-        </section>
-        <section className="rounded-2xl border border-rule p-4">
-          <h3 className="mb-3 text-[13px] font-medium text-ink">Put in and withdrawn</h3>
-          <BarList
-            rows={[
-              { key: 'in', label: 'Money put in', color: 'var(--color-brand)', amount: f?.putIn ?? 0 },
-              { key: 'out', label: 'Withdrawn', color: 'var(--color-amber)', amount: f?.withdrawn ?? 0 },
-            ].filter((r) => r.amount)}
-            money={money}
-            currency={currency}
-          />
-        </section>
-        <section className="rounded-2xl border border-rule p-4 md:col-span-2">
-          <h3 className="mb-3 text-[13px] font-medium text-ink">Where the money came from</h3>
+          <h3 className="mb-1 text-[13px] font-medium text-ink">Where the money came from</h3>
+          <p className="mb-3 text-[11.5px] text-faint">Money put in, by funding account, in that account’s currency.</p>
           <ul className="space-y-1 text-[12.5px]">
             {funding.map((r) => (
               <li key={r.key} className="flex justify-between gap-2">
@@ -738,7 +982,29 @@ function BreakdownTab({ data, overview, types, currency, money, m, locale, hidde
             {!funding.length && <li className="text-faint">Nothing recorded yet.</li>}
           </ul>
         </section>
-      </div>
+      )}
+
+      {view === 'currency' && (
+        <section className="rounded-2xl border border-rule p-4">
+          <h3 className="mb-1 text-[13px] font-medium text-ink">By currency</h3>
+          <p className="mb-3 text-[11.5px] text-faint">Kept apart. Amounts in different currencies are never added together.</p>
+          <ul className="divide-y divide-rule text-[12.5px]">
+            {currencies.map((c) => {
+              const cf = overview.all.get(c)!;
+              return (
+                <li key={c} className="grid grid-cols-[3.5rem_1fr] gap-2 py-2 sm:grid-cols-[3.5rem_1fr_1fr_1fr_1fr]">
+                  <span className="font-medium text-ink">{c}</span>
+                  <span className="num text-muted">{money(cf.putIn, c)} put in</span>
+                  <span className="num text-muted max-sm:col-start-2">{money(cf.withdrawn, c)} withdrawn</span>
+                  <span className="num text-muted max-sm:col-start-2">{money(cf.invested, c)} in purchases</span>
+                  <span className="num font-medium text-ink max-sm:col-start-2 sm:text-right">{money(cf.net, c)} net</span>
+                </li>
+              );
+            })}
+            {!currencies.length && <li className="py-1.5 text-faint">Nothing recorded yet.</li>}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

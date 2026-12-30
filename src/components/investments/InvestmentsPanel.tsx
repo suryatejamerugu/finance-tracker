@@ -29,6 +29,7 @@ export function InvestmentsPanel({
   onOpenPlatform,
   onAddPlatform,
   onLink,
+  assetCount = 0,
 }: {
   overview: InvestmentOverview;
   activities: InvestmentActivity[];
@@ -42,6 +43,7 @@ export function InvestmentsPanel({
   onOpenPlatform: (id: string) => void;
   onAddPlatform: () => void;
   onLink: () => void;
+  assetCount?: number;
 }) {
   const active = overview.platforms.filter((p) => p.platform.status === 'active');
   const currencies = overview.currencies.filter((c) => overview.all.has(c) || active.some((p) => p.currency === c));
@@ -111,6 +113,11 @@ export function InvestmentsPanel({
             {currencies.length >= 2 && (
               <span>
                 <span className="num font-semibold text-ink">{overview.activePlatforms}</span> platforms
+              </span>
+            )}
+            {assetCount > 0 && (
+              <span>
+                <span className="num font-semibold text-ink">{assetCount}</span> {assetCount === 1 ? 'asset' : 'assets'}
               </span>
             )}
           </div>

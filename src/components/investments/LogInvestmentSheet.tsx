@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, ChevronDown, History, Plus } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, History, Plus, Split, Trash2 } from 'lucide-react';
 import type { InvestmentActivity, InvestmentActivityKind, InvestmentFunding, ISODate, RecurrenceFrequency } from '../../types';
-import { ACTIVITY_LABELS, CONTRIBUTOR_LABELS, categoryFor, defaultInvestmentCategory, investmentTypeList, planLedger } from '../../lib/investments';
+import { ACTIVITY_LABELS, CONTRIBUTOR_LABELS, categoryFor, defaultInvestmentCategory, investmentTypeList, ledgerSignature, planLedger } from '../../lib/investments';
+import { ASSET_KINDS, PURCHASE_KINDS, splitProblem } from '../../lib/investmentAssets';
+import { AssetPicker, assetRefOf, assetValueKey, initialAssetValue, NO_ASSET_VALUE, type AssetValue } from './AssetPicker';
 import { saveActivity, saveRecurringInvestment } from '../../lib/investmentStore';
 import { parseAmount, todayISO } from '../../lib/money';
 import { FREQUENCY_LABELS } from '../../lib/recurrence';
@@ -78,11 +80,16 @@ export function LogInvestmentSheet({
   const [direction, setDirection] = useState<'in' | 'out'>(editing?.direction ?? 'in');
   const [sourceId, setSourceId] = useState(editing?.sourceId ?? '');
   const [fees, setFees] = useState(centsToInput(editing?.fees ?? null));
-  const [asset, setAsset] = useState(editing?.asset ?? '');
+  const assets = useMemo(() => (data.investmentAssets ?? []).filter((a) => !a.deleted), [data.investmentAssets]);
+  const [assetValue, setAssetValue] = useState<AssetValue>(() => initialAssetValue(editing));
+  const [split, setSplit] = useState(!!editing?.allocations?.length);
+  const [parts, setParts] = useState<Array<{ v: AssetValue; amount: string }>>(() =>
+    editing?.allocations?.length ? editing.allocations.map((p) => ({ v: { kind: 'asset', id: p.assetId } as AssetValue, amount: centsToInput(p.amount) })) : [{ v: initialAssetValue(editing), amount: '' }, { v: NO_ASSET_VALUE, amount: '' }],
+  );
   const [quantity, setQuantity] = useState(editing?.quantity != null ? String(editing.quantity) : '');
   const [reference, setReference] = useState(editing?.reference ?? '');
   const [note, setNote] = useState(editing?.note ?? '');
-  const [more, setMore] = useState(!!(editing?.asset || editing?.fees || editing?.note || editing?.reference));
+  const [more, setMore] = useState(!!(editing?.quantity != null || editing?.fees || editing?.note || editing?.reference));
   const [repeat, setRepeat] = useState(false);
   const [frequency, setFrequency] = useState<RecurrenceFrequency>('monthly');
   const [addingPlatform, setAddingPlatform] = useState(false);
@@ -106,6 +113,11 @@ export function LogInvestmentSheet({
   const fallbackCat = defaultInvestmentCategory(data.categories, data.settings);
   const categoryId = categoryFor(typeId || null, platform, types, fallbackCat);
   const category = data.categories.find((c) => c.id === categoryId) ?? null;
+  const assetKind = ASSET_KINDS.has(kind);
+  const splitting = split && PURCHASE_KINDS.has(kind);
+  const partCents = parts.map((p) => parseAmount(p.amount) ?? null);
+  const partSum = partCents.reduce<number>((n, c) => n + (c ?? 0), 0);
+  const splitError = splitting && amt ? splitProblem(amt, parts.map((p, i) => ({ key: assetValueKey(p.v, assets), amount: partCents[i] }))) : null;
 
 
   const effectiveFunding: InvestmentFunding = kind === 'contribution' ? 'third_party' : funding;
@@ -118,7 +130,7 @@ export function LogInvestmentSheet({
     accountId: usesAccount ? accountId || null : null,
     payer,
     contributor,
-    asset,
+    asset: '',
     note,
     reference,
     sourceAmount: cross && funded ? (src ?? null) : null,
@@ -131,6 +143,12 @@ export function LogInvestmentSheet({
     recurringId: null,
     occurrence: null,
   };
+  // Editing, and nothing that decides the transactions changed: only what was bought changes.
+  const assetOnly =
+    !!editing &&
+    !linked &&
+    ledgerSignature(editing) ===
+      ledgerSignature({ ...draft, platformId, typeId: TYPED.has(kind) ? typeId || null : null, contributor: effectiveFunding === 'third_party' ? contributor : null, payer: payer.trim() || undefined, note: note.trim(), reference: reference.trim() || undefined, fees: feeC && feeC > 0 ? feeC : null, direction: kind === 'adjustment' ? direction : null, accountId: draft.accountId, sourceAmount: draft.sourceAmount, fxFee: draft.fxFee, received: draft.received });
   const plan = platform && amt ? planLedger(linked ? { ...draft, txTable: editing!.txTable, managed: false } : draft, platform, data.accounts, categoryId, toPlatform) : null;
 
   async function save(close: () => void) {
@@ -140,6 +158,7 @@ export function LogInvestmentSheet({
     if ([sourceAmount, received, fees, fxFee].some((v) => v.trim() && optionalCents(v) === undefined)) return setError('One of the amounts isn’t a number.');
     if (quantity.trim() && !Number.isFinite(Number(quantity))) return setError('Quantity must be a number.');
     if (fxRate.trim() && !(Number(fxRate) > 0)) return setError('The exchange rate must be a positive number.');
+    if (splitError) return setError(splitError);
     setBusy(true);
     try {
       let recurringId = entry?.id ?? editing?.recurringId ?? null;
@@ -163,7 +182,9 @@ export function LogInvestmentSheet({
           typeId: TYPED.has(kind) ? typeId || null : null,
           date,
           amount: amt,
-          asset,
+          asset: assetKind && !splitting && assetValue.kind === 'text' ? assetValue.text : '',
+          assetRef: assetKind && !splitting ? assetRefOf(assetValue, TYPED.has(kind) && typeId ? typeId : undefined) : null,
+          allocations: splitting ? parts.map((p, i) => ({ asset: assetRefOf(p.v)!, amount: partCents[i]! })) : null,
           quantity: quantity.trim() ? Number(quantity) : null,
           fees: feeC ?? null,
           note,
@@ -185,7 +206,7 @@ export function LogInvestmentSheet({
         },
         editing?.id,
       );
-      onSaved(r.status === 'already-logged' ? 'That one was already logged, so nothing was added.' : editing ? 'Investment updated.' : historical ? 'Historical record added. No balances changed.' : `${ACTIVITY_LABELS[kind]} saved.`);
+      onSaved(r.status === 'already-logged' ? 'That one was already logged, so nothing was added.' : editing && assetOnly ? 'Asset updated. No balances changed.' : editing ? 'Investment updated.' : historical ? 'Historical record added. No balances changed.' : `${ACTIVITY_LABELS[kind]} saved.`);
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
@@ -301,6 +322,26 @@ export function LogInvestmentSheet({
               ) : (
                 <div />
               )}
+              {assetKind && !splitting && (
+                <div className="sm:col-span-2">
+                  <span className="mb-1.5 flex items-center justify-between gap-2 text-[12.5px] text-muted">
+                    <span>{kind === 'sale' || kind === 'withdrawal' ? 'Asset sold (optional)' : kind === 'dividend' ? 'Paid by (optional)' : 'Asset (optional)'}</span>
+                    {PURCHASE_KINDS.has(kind) && (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-brand"
+                        onClick={() => {
+                          setSplit(true);
+                          setParts((p) => [{ v: assetValue.kind === 'text' ? NO_ASSET_VALUE : assetValue, amount: p[0]?.amount ?? '' }, ...p.slice(1)]);
+                        }}
+                      >
+                        <Split size={13} aria-hidden="true" /> Split across assets
+                      </button>
+                    )}
+                  </span>
+                  <AssetPicker assets={assets} types={types} value={assetValue} onChange={setAssetValue} typeId={typeId || null} label="Asset" />
+                </div>
+              )}
               <Field label={kind === 'withdrawal' ? `Amount taken out (${currency})` : `Amount (${currency})`} hint={kind === 'withdrawal' ? 'Before any fees.' : undefined}>
                 <MoneyInput value={amount} onChange={setAmount} currency={currency} ariaLabel="Amount" autoFocus={!editing} />
               </Field>
@@ -308,6 +349,56 @@ export function LogInvestmentSheet({
                 <input type="date" className={FIELD} value={date} onChange={(e) => setDate(e.target.value)} max={historical ? todayISO() : undefined} required disabled={linked} />
               </Field>
             </div>
+
+            {splitting && (
+              <fieldset className="rounded-2xl border border-rule p-4">
+                <legend className="px-1 text-[12.5px] font-medium text-ink">Split across assets</legend>
+                <p className="mb-2 text-[11.5px] text-faint">One {ACTIVITY_LABELS[kind].toLowerCase()}, divided between assets. Your account moves once, by the total.</p>
+                <ul className="space-y-2">
+                  {parts.map((p, i) => (
+                    <li key={i} className="grid grid-cols-[minmax(0,1fr)_7.5rem_auto] items-start gap-2">
+                      <AssetPicker assets={assets} types={types} value={p.v} onChange={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, v } : x)))} label={`Asset ${i + 1}`} compact />
+                      <MoneyInput value={p.amount} onChange={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, amount: v } : x)))} currency={currency} ariaLabel={`Amount for asset ${i + 1}`} />
+                      <button type="button" className="mt-1 rounded-full p-1.5 text-faint hover:text-over disabled:opacity-30" onClick={() => setParts((ps) => ps.filter((_, j) => j !== i))} disabled={parts.length <= 2} aria-label={`Remove asset ${i + 1}`}>
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <span className="flex gap-3">
+                    <button type="button" className="inline-flex items-center gap-1 font-medium text-brand" onClick={() => setParts((ps) => [...ps, { v: NO_ASSET_VALUE, amount: amt && amt > partSum ? centsToInput(amt - partSum) : '' }])}>
+                      <Plus size={13} aria-hidden="true" /> Add asset
+                    </button>
+                    <button
+                      type="button"
+                      className="text-faint hover:text-ink"
+                      onClick={() => {
+                        setSplit(false);
+                        setAssetValue(parts.find((p) => p.v.kind !== 'none')?.v ?? NO_ASSET_VALUE);
+                      }}
+                    >
+                      Don’t split
+                    </button>
+                  </span>
+                  {amt ? (
+                    <span className={`num ${partSum === amt ? 'text-under' : 'text-amber'}`} aria-live="polite">
+                      {partSum === amt ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Check size={12} aria-hidden="true" /> Adds up to {m(amt)}
+                        </span>
+                      ) : partSum < amt ? (
+                        `${m(amt - partSum)} left to assign`
+                      ) : (
+                        `${m(partSum - amt)} over the amount`
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-faint">Enter the amount first.</span>
+                  )}
+                </div>
+              </fieldset>
+            )}
 
             {(funded || kind === 'contribution') && !linked && (
               <div>
@@ -402,13 +493,10 @@ export function LogInvestmentSheet({
             )}
 
             <button type="button" onClick={() => setMore((v) => !v)} className="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand" aria-expanded={more}>
-              <ChevronDown size={14} className={`transition-transform ${more ? 'rotate-180' : ''}`} aria-hidden="true" /> {more ? 'Fewer details' : 'Asset, fees, reference and note'}
+              <ChevronDown size={14} className={`transition-transform ${more ? 'rotate-180' : ''}`} aria-hidden="true" /> {more ? 'Fewer details' : 'Quantity, fees, reference and note'}
             </button>
             {more && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Asset (optional)">
-                  <input className={FIELD} value={asset} onChange={(e) => setAsset(e.target.value)} placeholder="For example: VTI" maxLength={80} />
-                </Field>
                 <Field label="Quantity (optional)">
                   <input className={`${FIELD} num`} inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="Units or shares" />
                 </Field>
@@ -459,7 +547,16 @@ export function LogInvestmentSheet({
               </div>
             )}
 
-            {plan && (
+            {assetOnly && plan && (
+              <div className="rounded-2xl border border-brand/30 bg-brand-soft/40 p-4 text-[12.5px]" aria-live="polite">
+                <h3 className="mb-1.5 font-medium text-ink">What this changes</h3>
+                <p className="flex items-start gap-1.5 text-muted">
+                  <Check size={12} className="mt-1 shrink-0 text-under" aria-hidden="true" />
+                  <span>Only the details of this record. No transaction is added or changed, and the amount, date, balances and budget stay as they are.</span>
+                </p>
+              </div>
+            )}
+            {plan && !assetOnly && (
               <div className="rounded-2xl border border-brand/30 bg-brand-soft/40 p-4" aria-live="polite">
                 <h3 className="mb-1.5 text-[12.5px] font-medium text-ink">What this changes</h3>
                 <ul className="space-y-1 text-[12.5px] text-muted">

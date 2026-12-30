@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { MoreHorizontal } from 'lucide-react';
 import type { InvestmentPlatform, LoanEvent } from '../../types';
 import type { InvestmentData } from '../../lib/investments';
 import { iconFor } from '../../lib/icons';
@@ -66,4 +67,84 @@ export function BarList({ rows, money, currency, empty = 'Nothing recorded yet.'
       ))}
     </ul>
   );
+}
+
+/**
+ * A three-dot action menu: closes on outside click, Escape (focus returns to
+ * the button) or after an item is chosen. Arrow keys move between items.
+ */
+export function ActionMenu({ label, items, align = 'right' }: { label: string; items: Array<MenuEntry | null | false>; align?: 'left' | 'right' }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    wrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus();
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [open]);
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const list = [...(wrap.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])];
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length]?.focus();
+  };
+  const shown = items.filter((x): x is MenuEntry => !!x);
+  return (
+    <div ref={wrap} className="relative" onKeyDown={onKey}>
+      <button ref={button} type="button" onClick={() => setOpen((v) => !v)} className="press rounded-full p-1.5 text-faint hover:bg-raised/60 hover:text-ink" aria-label={label} aria-haspopup="menu" aria-expanded={open}>
+        <MoreHorizontal size={16} aria-hidden="true" />
+      </button>
+      {open && (
+        <div role="menu" aria-label={label} className={`glass-strong absolute top-full z-30 mt-1 w-56 rounded-2xl p-1.5 text-[13px] shadow-card ${align === 'right' ? 'right-0' : 'left-0'}`}>
+          {shown.map((it, i) =>
+            it.divider ? (
+              <div key={`d${i}`} role="separator" className="my-1 h-px bg-rule" />
+            ) : (
+              <button
+                key={it.label}
+                type="button"
+                role="menuitem"
+                disabled={it.disabled}
+                onClick={() => {
+                  setOpen(false);
+                  it.onSelect?.();
+                }}
+                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left outline-none hover:bg-raised/60 focus-visible:bg-raised/60 disabled:opacity-40 ${it.danger ? 'text-over' : 'text-ink'}`}
+                title={it.hint}
+              >
+                {it.icon && (
+                  <span className="shrink-0 text-faint" aria-hidden="true">
+                    {it.icon}
+                  </span>
+                )}
+                {it.label}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface MenuEntry {
+  label: string;
+  icon?: ReactNode;
+  onSelect?: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  hint?: string;
+  divider?: boolean;
 }

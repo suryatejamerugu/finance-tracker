@@ -44,6 +44,7 @@ import type {
   IncomeCategory,
   InvestmentActivity,
   InvestmentActivityKind,
+  InvestmentAsset,
   InvestmentPlatform,
   InvestmentType,
   ISODate,
@@ -55,6 +56,7 @@ import type {
 } from '../types';
 import { nameKey } from './names';
 import { investmentLinkId, linkId } from './accounting';
+import { activityAssetLabel, activityParts, assetIndex, assetSummaries, PURCHASE_KINDS, type AssetRef, type AssetSummary } from './investmentAssets';
 
 /* --------------------------------- Types ---------------------------------- */
 
@@ -344,6 +346,14 @@ export function planLedger(
   return plan;
 }
 
+/** The fields that decide an activity's transactions. Equal signatures: the transactions don't need rewriting. */
+export function ledgerSignature(a: Partial<InvestmentActivity>): string {
+  return JSON.stringify([
+    a.kind, a.platformId, a.typeId ?? null, a.date, a.amount, a.fees ?? null, a.funding ?? null, a.accountId ?? null, a.payer ?? null, a.contributor ?? null,
+    a.note ?? '', a.reference ?? null, a.sourceAmount ?? null, a.fxRate ?? null, a.fxFee ?? null, a.received ?? null, a.toPlatformId ?? null, a.direction ?? null, a.sourceId ?? null, !!a.historical,
+  ]);
+}
+
 /* --------------------------------- Figures -------------------------------- */
 
 export interface Figures {
@@ -424,6 +434,8 @@ export interface InvestmentData {
   investmentPlatforms: InvestmentPlatform[];
   investmentTypes: InvestmentType[];
   investmentActivities: InvestmentActivity[];
+  /** Missing in data from before assets existed: no assets. */
+  investmentAssets?: InvestmentAsset[];
   settings: Settings;
 }
 
@@ -577,12 +589,17 @@ export interface Slice {
   amount: Cents;
 }
 
-/** Invested amounts in one currency by investment type. Deposits not yet invested are shown apart as platform cash. */
-export function byType(acts: InvestmentActivity[], types: ResolvedType[], currency: string): Slice[] {
+/**
+ * Invested amounts in one currency by investment type. Deposits not yet
+ * invested are shown apart as platform cash. A split investment counts each
+ * part under its asset's type, so the parts add up to the investment once.
+ */
+export function byType(acts: InvestmentActivity[], types: ResolvedType[], currency: string, assets: InvestmentAsset[] = []): Slice[] {
   const map = new Map<string, Cents>();
+  const index = assetIndex(assets);
   for (const a of acts) {
-    if (a.currency !== currency) continue;
-    if (a.kind === 'invest' || a.kind === 'buy' || a.kind === 'contribution') map.set(a.typeId ?? '', (map.get(a.typeId ?? '') ?? 0) + a.amount);
+    if (a.currency !== currency || !PURCHASE_KINDS.has(a.kind)) continue;
+    for (const part of activityParts(a, index)) map.set(part.typeId ?? '', (map.get(part.typeId ?? '') ?? 0) + part.amount);
   }
   return [...map.entries()]
     .map(([key, amount]) => {
@@ -662,6 +679,8 @@ export interface ActivityRow {
   typeColor: string;
   account: string;
   label: string;
+  /** The asset, the parts of a split, or the free-text name; empty when not specified. */
+  asset: string;
   record: ActivityRecord;
   /** The linked or created transaction's name, if any. */
   tx: string | null;
@@ -673,6 +692,7 @@ export function activityRows(data: InvestmentData): ActivityRow[] {
   const types = investmentTypeList(data.investmentTypes);
   const platforms = new Map(data.investmentPlatforms.map((p) => [p.id, p]));
   const accounts = new Map(data.accounts.map((a) => [a.id, a]));
+  const index = assetIndex(data.investmentAssets);
   const rows = (t: 'expenses' | 'transfers' | 'incomes') => (t === 'expenses' ? data.expenses : t === 'transfers' ? data.transfers : data.incomes) as Array<{ id: string; name: string; amount: Cents; deleted: boolean }>;
   return liveActivities(data)
     .map((a) => {
@@ -688,7 +708,7 @@ export function activityRows(data: InvestmentData): ActivityRow[] {
       }
       const to = a.kind === 'move' && a.toPlatformId ? platforms.get(a.toPlatformId) : null;
       const account = a.funding === 'third_party' || a.kind === 'contribution' ? a.payer || (a.contributor ? CONTRIBUTOR_LABELS[a.contributor] : 'Someone else') : a.accountId ? (accounts.get(a.accountId)?.name ?? 'Deleted account') : to ? `To ${to.name}` : a.funding === 'untracked' ? 'Not tracked here' : '';
-      return { activity: a, platform: p?.name ?? 'Deleted platform', type: t?.name ?? '', typeColor: t?.color ?? p?.color ?? '#8A8F98', account, label: ACTIVITY_LABELS[a.kind], record, tx, warning };
+      return { activity: a, platform: p?.name ?? 'Deleted platform', type: t?.name ?? '', typeColor: t?.color ?? p?.color ?? '#8A8F98', account, label: ACTIVITY_LABELS[a.kind], asset: activityAssetLabel(a, index), record, tx, warning };
     })
     .sort((x, y) => y.activity.date.localeCompare(x.activity.date) || y.activity.updatedAt - x.activity.updatedAt);
 }
@@ -817,7 +837,10 @@ export interface LinkDraft {
   /** The part of the transaction that was this investment, in its currency. Null: all of it. */
   allocated: Cents | null;
   typeId: string | null;
+  /** Free-text asset (older callers). Ignored when assetRef is set. */
   asset: string;
+  /** The asset, chosen or new. */
+  assetRef?: AssetRef | null;
   /** Count it as investing rather than spending (expenses in a spending category only). */
   reclassify: boolean;
 }
@@ -900,7 +923,7 @@ export function statementCsv(rows: ActivityRow[], title: string): string {
     r.platform,
     r.label,
     r.type,
-    r.activity.asset,
+    r.asset,
     r.activity.quantity ?? '',
     plain(r.activity.amount),
     r.activity.currency,
@@ -924,6 +947,8 @@ export interface StatementModel {
   to: ISODate | '';
   /** Figures per currency for the rows in the statement. Never combined. */
   totals: Array<{ currency: string; figures: Figures }>;
+  /** Recorded purchases per asset and currency for the rows in the statement, with the platforms' names. */
+  assets: Array<AssetSummary & { platformNames: string[] }>;
   rows: ActivityRow[];
 }
 
@@ -945,6 +970,40 @@ export function statementModel(data: InvestmentData, opts: { platformId: string 
     from: opts.from,
     to: opts.to,
     totals: [...totals.entries()].map(([currency, figures]) => ({ currency, figures })),
+    assets: assetSummaries(
+      rows.map((r) => r.activity).filter((a) => !platform || a.platformId === platform.id),
+      data.investmentAssets,
+    )
+      .filter((x) => x.invested > 0)
+      .map((x) => ({ ...x, platformNames: x.platforms.map((p) => data.investmentPlatforms.find((pl) => pl.id === p.platformId)?.name ?? 'Deleted platform') })),
     rows,
   };
+}
+
+/* ------------------------- Moving records between platforms ------------------------- */
+
+export interface ReassignPlan {
+  /** Activities recorded on the platform (including moves to or from it). */
+  activities: number;
+  /** Recurring investments scheduled on it. */
+  recurring: number;
+  /** Activities whose transactions stay on the platform's old wallet account. */
+  ledgerRows: number;
+  /** Why it can't be done, if it can't. */
+  problem: string | null;
+}
+
+/** What moving every record from one platform to another would touch. Pure: the store does the same checks. */
+export function reassignPlan(data: Pick<InvestmentData, 'investmentActivities' | 'investmentPlatforms' | 'recurringEntries'>, fromId: string, toId: string | null): ReassignPlan {
+  const acts = data.investmentActivities.filter((a) => !a.deleted && (a.platformId === fromId || a.toPlatformId === fromId));
+  const recurring = data.recurringEntries.filter((e) => !e.deleted && e.investment?.platformId === fromId).length;
+  const from = data.investmentPlatforms.find((p) => p.id === fromId);
+  const to = toId ? data.investmentPlatforms.find((p) => p.id === toId && !p.deleted) : null;
+  let problem: string | null = null;
+  if (!from || from.deleted) problem = 'That platform no longer exists.';
+  else if (toId && !to) problem = 'Choose the platform to move the records to.';
+  else if (to && to.id === from.id) problem = 'Choose a different platform.';
+  else if (to && to.currency !== from.currency) problem = `${to.name} is in ${to.currency}. Records in ${from.currency} can only move to a ${from.currency} platform, so no amount changes.`;
+  else if (to && acts.some((a) => a.kind === 'move' && (a.toPlatformId === to.id || a.platformId === to.id))) problem = `There are moves between ${from.name} and ${to.name}. Delete those first, since a platform can’t move money to itself.`;
+  return { activities: acts.length, recurring, ledgerRows: acts.filter((a) => a.managed && a.txId).length, problem };
 }

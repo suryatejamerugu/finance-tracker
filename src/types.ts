@@ -551,7 +551,18 @@ export interface InvestmentActivity extends Synced {
   /** In `currency`, the platform's currency. Always positive. For a withdrawal: the gross amount taken out. */
   amount: Cents;
   currency: string;
-  /** Optional asset name ("VTI", "HDFC Flexi Cap") and quantity. Never required. */
+  /**
+   * The asset bought or sold, from the asset list (see InvestmentAsset). Never required.
+   * Renaming the asset renames it everywhere, because only the id is stored here.
+   */
+  assetId?: string | null;
+  /**
+   * One investment split across several assets ($500 = $200 Apple + $200 NVIDIA + $100 Bitcoin).
+   * The parts add up to `amount` exactly; the activity itself is still counted once.
+   * Set instead of assetId, never with it.
+   */
+  allocations?: AssetAllocation[] | null;
+  /** Free-text asset name from before the asset list existed ("VTI"). Shown as is when there is no assetId. */
   asset: string;
   quantity?: number | null;
   /** Fees on top of `amount`, in `currency`. */
@@ -600,6 +611,28 @@ export interface InvestmentActivity extends Synced {
   batch?: string | null;
 }
 
+/**
+ * Something you invest in: a stock, fund, coin or any other holding, with an
+ * optional ticker. A plain name, never a price or a market data lookup.
+ * Purchases point at it by id, so editing the name updates every record.
+ */
+export interface InvestmentAsset extends Synced {
+  name: string;
+  /** Optional ticker or symbol in capitals ("AAPL", "BTC"). Empty when there is none. */
+  ticker: string;
+  /** Built-in or custom investment type. Optional. */
+  typeId: string | null;
+  notes: string;
+  /** Archived assets keep their history but leave the pickers. */
+  status: 'active' | 'archived';
+}
+
+/** One part of a split investment. */
+export interface AssetAllocation {
+  assetId: string;
+  amount: Cents;
+}
+
 /** A recurring investment: a recurring entry (type 'transfer') carrying the platform and type it invests in. */
 export interface RecurringInvestment {
   platformId: string;
@@ -620,7 +653,7 @@ export interface Settings {
 
 import type { CategoryRule } from './lib/categorize';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export interface Snapshot {
   schemaVersion: number;
@@ -640,6 +673,8 @@ export interface Snapshot {
   investmentPlatforms?: InvestmentPlatform[];
   investmentTypes?: InvestmentType[];
   investmentActivities?: InvestmentActivity[];
+  /** Added in schema 12. Missing in older backups, whose activities name assets in free text only. */
+  investmentAssets?: InvestmentAsset[];
   settings: Settings;
 }
 

@@ -10,6 +10,7 @@ import {
   type Income,
   type IncomeCategory,
   type InvestmentActivity,
+  type InvestmentAsset,
   type InvestmentPlatform,
   type InvestmentType,
   type Loan,
@@ -74,6 +75,7 @@ class LedgerDB extends Dexie {
   investmentPlatforms!: EntityTable<InvestmentPlatform, 'id'>;
   investmentTypes!: EntityTable<InvestmentType, 'id'>;
   investmentActivities!: EntityTable<InvestmentActivity, 'id'>;
+  investmentAssets!: EntityTable<InvestmentAsset, 'id'>;
   settings!: EntityTable<Settings, 'id'>;
 
   constructor() {
@@ -261,6 +263,12 @@ class LedgerDB extends Dexie {
       investmentTypes: 'id, order',
       investmentActivities: 'id, platformId, date, txId',
     });
+
+    // v13: investment assets. One new table (names and tickers of the things
+    // you invest in). Activities gain optional assetId and allocations that
+    // mean "no asset chosen" when absent, so no existing row is rewritten:
+    // free-text asset names stay exactly as they were and still display.
+    this.version(13).stores({ investmentAssets: 'id, name' });
   }
 }
 
@@ -303,6 +311,7 @@ export async function buildSnapshot(): Promise<Snapshot> {
     investmentPlatforms,
     investmentTypes,
     investmentActivities,
+    investmentAssets,
     settings,
   ] = await Promise.all([
     db.accounts.toArray(),
@@ -318,6 +327,7 @@ export async function buildSnapshot(): Promise<Snapshot> {
     db.investmentPlatforms.toArray(),
     db.investmentTypes.toArray(),
     db.investmentActivities.toArray(),
+    db.investmentAssets.toArray(),
     getSettings(),
   ]);
   return {
@@ -336,6 +346,7 @@ export async function buildSnapshot(): Promise<Snapshot> {
     investmentPlatforms,
     investmentTypes,
     investmentActivities,
+    investmentAssets,
     settings,
   };
 }
@@ -473,6 +484,17 @@ export function normalizeLoans(loans: unknown[]): Loan[] {
   })) as Loan[];
 }
 
+/** Fills fields an asset row may lack. */
+export function normalizeAssets(rows: unknown[]): InvestmentAsset[] {
+  return (rows as Array<Partial<InvestmentAsset> & { id: string; name: string; updatedAt: number; deleted: boolean }>).map((a) => ({
+    ticker: '',
+    typeId: null,
+    notes: '',
+    status: 'active',
+    ...a,
+  })) as InvestmentAsset[];
+}
+
 /** Fills fields a platform row from an earlier build may lack. */
 export function normalizePlatforms(rows: unknown[]): InvestmentPlatform[] {
   return (rows as Array<Partial<InvestmentPlatform> & { id: string; name: string; updatedAt: number; deleted: boolean }>).map((p) => ({
@@ -504,6 +526,7 @@ const TABLES = [
   'investmentPlatforms',
   'investmentTypes',
   'investmentActivities',
+  'investmentAssets',
   'settings',
 ] as const;
 
@@ -536,6 +559,8 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
     investmentPlatforms: mergeRows(local.investmentPlatforms ?? [], normalizePlatforms(remote.investmentPlatforms ?? [])),
     investmentTypes: mergeRows(local.investmentTypes ?? [], remote.investmentTypes ?? []),
     investmentActivities: mergeRows(local.investmentActivities ?? [], remote.investmentActivities ?? []),
+    // Absent from snapshots older than schema 12.
+    investmentAssets: mergeRows(local.investmentAssets ?? [], normalizeAssets(remote.investmentAssets ?? [])),
   };
   // A device that seeded its defaults before its first sync brings
   // untouched copies of rows the user already has. Archive those copies
@@ -556,6 +581,7 @@ export async function mergeSnapshot(remote: Snapshot): Promise<void> {
     await db.investmentPlatforms.bulkPut(merged.investmentPlatforms);
     await db.investmentTypes.bulkPut(merged.investmentTypes);
     await db.investmentActivities.bulkPut(merged.investmentActivities);
+    await db.investmentAssets.bulkPut(merged.investmentAssets);
     if (remote.settings && remote.settings.updatedAt > local.settings.updatedAt) {
       await db.settings.put(remote.settings);
     }
@@ -601,6 +627,7 @@ export async function replaceWithSnapshot(snap: Snapshot): Promise<void> {
     investmentPlatforms: normalizePlatforms(snap.investmentPlatforms ?? []),
     investmentTypes: snap.investmentTypes ?? [],
     investmentActivities: snap.investmentActivities ?? [],
+    investmentAssets: normalizeAssets(snap.investmentAssets ?? []),
     settings: [],
   };
   const now = Date.now();

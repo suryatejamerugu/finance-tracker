@@ -10,6 +10,9 @@ const DISMISS_DISTANCE_RATIO = 0.3;
 /** px/ms — a quick downward flick commits to dismiss even if it hasn't crossed the distance threshold yet. */
 const DISMISS_VELOCITY = 0.6;
 
+/** Open sheets, oldest first. Escape closes only the newest, so a sheet over another doesn't take both with it. */
+const openSheets: symbol[] = [];
+
 /**
  * The glass+spring shell every modal in the app is built on (see the 9
  * call sites). Two variants: `dialog` is a small centered card that fades
@@ -100,8 +103,21 @@ export function Sheet({
     }
   }, [onClose, variant]);
 
+  const sheetId = useRef(Symbol('sheet'));
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && requestClose();
+    const id = sheetId.current;
+    openSheets.push(id);
+    return () => {
+      const i = openSheets.lastIndexOf(id);
+      if (i >= 0) openSheets.splice(i, 1);
+    };
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || openSheets[openSheets.length - 1] !== sheetId.current) return;
+      e.preventDefault();
+      requestClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [requestClose]);

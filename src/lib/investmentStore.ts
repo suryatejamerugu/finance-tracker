@@ -11,6 +11,12 @@
  *   transaction itself is never changed, and unlinking never deletes it.
  *   One transaction can be linked to one investment (stable link id), and
  *   never to an investment and a loan at the same time.
+ * - Changing only what an activity is about (its asset, a split, quantity)
+ *   writes the activity alone: no transaction is created, rewritten or
+ *   deleted, so no balance, budget or date can change.
+ * - Moving records between platforms (reassign, merge, delete) changes
+ *   which platform they belong to. Their transactions are left exactly as
+ *   they are, so balances stay the same.
  */
 import { db } from './db';
 import { uid } from './money';
@@ -24,6 +30,7 @@ import {
   duplicateType,
   investmentLinkId,
   investmentTypeList,
+  ledgerSignature,
   linkDraftProblem,
   occurrenceActivityId,
   planLedger,
@@ -31,12 +38,14 @@ import {
   type LinkDraft,
 } from './investments';
 import { cleanName } from './names';
+import { ASSET_KINDS, cleanTicker, duplicateAsset, PURCHASE_KINDS, splitProblem, assetLabel, type AssetRef } from './investmentAssets';
 import type {
   Cents,
   Expense,
   Income,
   InvestmentActivity,
   InvestmentActivityKind,
+  InvestmentAsset,
   InvestmentFunding,
   InvestmentPlatform,
   InvestmentType,
@@ -117,15 +126,209 @@ export async function reorderPlatforms(ids: string[]): Promise<void> {
   });
 }
 
-/** Removes a platform with no activity. A platform with history can only be archived, so nothing recorded is lost. */
+/**
+ * Deletes a platform with no recorded activity, after the user confirmed.
+ * Any recurring schedule on it stops (Undo brings both back). A platform
+ * with history can't be deleted: archive it, or move its records to another
+ * platform first (reassignPlatform), so nothing recorded is ever lost.
+ */
 export async function deletePlatform(id: string): Promise<void> {
-  await db.transaction('rw', [db.investmentPlatforms, db.investmentActivities], async () => {
+  await db.transaction('rw', [db.investmentPlatforms, db.investmentActivities, db.recurringEntries], async () => {
     const p = await db.investmentPlatforms.get(id);
-    if (!p) return;
+    if (!p || p.deleted) return;
     const used = await db.investmentActivities.filter((a) => !a.deleted && (a.platformId === id || a.toPlatformId === id)).count();
-    if (used) throw new Error('This platform has recorded activity. Archive it instead to keep the history.');
-    recordUndo('investmentPlatforms', id, p, 'delete');
-    await db.investmentPlatforms.put({ ...p, deleted: true, updatedAt: Date.now() });
+    if (used) throw new Error(`This platform has ${used} investment ${used === 1 ? 'record' : 'records'}. Archive it, or move the records to another platform first.`);
+    const now = Date.now();
+    const undo: Array<{ table: Soft; previous: never }> = [{ table: 'investmentPlatforms', previous: p as never }];
+    for (const e of await db.recurringEntries.filter((e) => !e.deleted && e.investment?.platformId === id).toArray()) {
+      undo.push({ table: 'recurringEntries', previous: e as never });
+      await db.recurringEntries.put({ ...e, deleted: true, updatedAt: now });
+    }
+    await db.investmentPlatforms.put({ ...p, deleted: true, updatedAt: now });
+    recordUndoMany(undo, 'delete', `Deleted platform "${p.name}"`);
+  });
+}
+
+/**
+ * Moves every record on one platform to another platform in the same
+ * currency: activities (including moves to or from it) and recurring
+ * schedules. Optionally deletes the emptied platform (a merge, or a delete
+ * after reassigning). Transactions are not touched, so no balance changes;
+ * amounts never change because both platforms share a currency.
+ */
+export async function reassignPlatform(fromId: string, toId: string, opts: { deleteSource: boolean }): Promise<{ moved: number; recurring: number }> {
+  return db.transaction('rw', [db.investmentPlatforms, db.investmentActivities, db.recurringEntries], async () => {
+    const from = await db.investmentPlatforms.get(fromId);
+    const to = await db.investmentPlatforms.get(toId);
+    if (!from || from.deleted) throw new Error('That platform no longer exists.');
+    if (!to || to.deleted) throw new Error('Choose the platform to move the records to.');
+    if (to.id === from.id) throw new Error('Choose a different platform.');
+    if (to.currency !== from.currency) throw new Error(`${to.name} is in ${to.currency}. Records in ${from.currency} can only move to a ${from.currency} platform.`);
+    const acts = await db.investmentActivities.filter((a) => !a.deleted && (a.platformId === fromId || a.toPlatformId === fromId)).toArray();
+    if (acts.some((a) => a.kind === 'move' && (a.toPlatformId === toId || a.platformId === toId))) throw new Error(`There are moves between ${from.name} and ${to.name}. Delete those first.`);
+    const entries = await db.recurringEntries.filter((e) => !e.deleted && e.investment?.platformId === fromId).toArray();
+    const now = Date.now();
+    const undo: Array<{ table: Soft; previous: never }> = [];
+    for (const a of acts) {
+      undo.push({ table: 'investmentActivities', previous: a as never });
+      await db.investmentActivities.put({ ...a, platformId: a.platformId === fromId ? toId : a.platformId, toPlatformId: a.toPlatformId === fromId ? toId : a.toPlatformId, updatedAt: now });
+    }
+    for (const e of entries) {
+      undo.push({ table: 'recurringEntries', previous: e as never });
+      await db.recurringEntries.put({ ...e, investment: { ...e.investment!, platformId: toId }, toAccountId: e.toAccountId === from.accountId ? (to.accountId ?? null) : e.toAccountId, icon: to.icon, color: to.color, updatedAt: now });
+    }
+    if (opts.deleteSource) {
+      undo.unshift({ table: 'investmentPlatforms', previous: from as never });
+      await db.investmentPlatforms.put({ ...from, deleted: true, updatedAt: now });
+    }
+    if (undo.length) recordUndoMany(undo, opts.deleteSource ? 'delete' : 'edit', opts.deleteSource ? `Merged ${from.name} into ${to.name}` : `Moved records to ${to.name}`);
+    return { moved: acts.length, recurring: entries.length };
+  });
+}
+
+/* --------------------------------- Assets --------------------------------- */
+
+export interface AssetInput {
+  name: string;
+  ticker?: string;
+  typeId?: string | null;
+  notes?: string;
+}
+
+function duplicateMessage(dup: { asset: InvestmentAsset; by: 'name' | 'ticker' }): string {
+  const label = assetLabel(dup.asset);
+  return dup.by === 'ticker' ? `${dup.asset.ticker} is already used by ${label}${dup.asset.status === 'archived' ? ' (archived)' : ''}.` : `${label} already exists${dup.asset.status === 'archived' ? ', archived. Restore it instead' : ''}.`;
+}
+
+/** Adds an asset, or saves changes to one. Renaming keeps its id, so every record that uses it shows the new name. */
+export async function saveAsset(input: AssetInput, id?: string): Promise<string> {
+  const name = cleanName(input.name);
+  if (!name) throw new Error('Give the asset a name.');
+  const ticker = cleanTicker(input.ticker ?? '');
+  return db.transaction('rw', db.investmentAssets, async () => {
+    const all = await db.investmentAssets.toArray();
+    const dup = duplicateAsset(all, name, ticker, input.typeId ?? null, id);
+    if (dup) throw new Error(duplicateMessage(dup));
+    const existing = id ? all.find((a) => a.id === id && !a.deleted) : undefined;
+    if (id && !existing) throw new Error('That asset no longer exists.');
+    if (existing) recordUndo('investmentAssets', existing.id, existing, 'edit');
+    const row: InvestmentAsset = { ...(existing ?? { id: `asset_${uid()}`, status: 'active' as const }), name, ticker, typeId: input.typeId ?? null, notes: input.notes?.trim() ?? '', ...stamp() };
+    await db.investmentAssets.put(row);
+    return row.id;
+  });
+}
+
+/** Resolves a chosen or new asset to an id inside a write transaction. A new name that matches an existing asset reuses it. */
+async function resolveAssetRef(ref: AssetRef, typeId: string | null): Promise<string> {
+  if ('id' in ref) {
+    const a = await db.investmentAssets.get(ref.id);
+    if (!a || a.deleted) throw new Error('That asset no longer exists. Choose it again.');
+    return a.id;
+  }
+  const name = cleanName(ref.name);
+  if (!name) throw new Error('Give the asset a name.');
+  const ticker = cleanTicker(ref.ticker ?? '');
+  const type = ref.typeId === undefined ? typeId : ref.typeId;
+  const dup = duplicateAsset(await db.investmentAssets.toArray(), name, ticker, type);
+  if (dup) return dup.asset.id;
+  const row: InvestmentAsset = { id: `asset_${uid()}`, name, ticker, typeId: type, notes: '', status: 'active', ...stamp() };
+  await db.investmentAssets.put(row);
+  return row.id;
+}
+
+/** How many records use an asset (directly or as part of a split). */
+async function assetUseCount(id: string): Promise<number> {
+  return db.investmentActivities.filter((a) => !a.deleted && (a.assetId === id || !!a.allocations?.some((p) => p.assetId === id))).count();
+}
+
+export async function setAssetStatus(id: string, status: 'active' | 'archived'): Promise<void> {
+  const a = await db.investmentAssets.get(id);
+  if (!a || a.deleted) return;
+  recordUndo('investmentAssets', id, a, 'edit');
+  await db.investmentAssets.put({ ...a, status, updatedAt: Date.now() });
+}
+
+/** Deletes an asset no record uses. One with history can be archived or merged into another asset instead. */
+export async function deleteAsset(id: string): Promise<void> {
+  await db.transaction('rw', [db.investmentAssets, db.investmentActivities], async () => {
+    const a = await db.investmentAssets.get(id);
+    if (!a || a.deleted) return;
+    const used = await assetUseCount(id);
+    if (used) throw new Error(`${a.name} is used by ${used} ${used === 1 ? 'record' : 'records'}. Archive it, or merge it into another asset.`);
+    recordUndo('investmentAssets', id, a, 'delete');
+    await db.investmentAssets.put({ ...a, deleted: true, updatedAt: Date.now() });
+  });
+}
+
+/**
+ * Merges a duplicate asset into another: every record that names it, or has
+ * it in a split, names the other asset instead (two parts for the same
+ * asset become one). Amounts, dates and transactions don't change.
+ */
+export async function mergeAssets(fromId: string, toId: string): Promise<number> {
+  return db.transaction('rw', [db.investmentAssets, db.investmentActivities], async () => {
+    const from = await db.investmentAssets.get(fromId);
+    const to = await db.investmentAssets.get(toId);
+    if (!from || from.deleted) throw new Error('That asset no longer exists.');
+    if (!to || to.deleted || to.id === from.id) throw new Error('Choose a different asset to merge into.');
+    const acts = await db.investmentActivities.filter((a) => !a.deleted && (a.assetId === fromId || !!a.allocations?.some((p) => p.assetId === fromId))).toArray();
+    const now = Date.now();
+    const undo: Array<{ table: Soft; previous: never }> = [{ table: 'investmentAssets', previous: from as never }];
+    for (const a of acts) {
+      undo.push({ table: 'investmentActivities', previous: a as never });
+      let next: InvestmentActivity = { ...a, updatedAt: now };
+      if (a.assetId === fromId) next.assetId = toId;
+      if (a.allocations?.length) {
+        const sums = new Map<string, Cents>();
+        for (const p of a.allocations) {
+          const k = p.assetId === fromId ? toId : p.assetId;
+          sums.set(k, (sums.get(k) ?? 0) + p.amount);
+        }
+        const parts = [...sums.entries()].map(([assetId, amount]) => ({ assetId, amount }));
+        next = parts.length === 1 ? { ...next, assetId: parts[0].assetId, allocations: null } : { ...next, allocations: parts };
+      }
+      await db.investmentActivities.put(next);
+    }
+    await db.investmentAssets.put({ ...from, deleted: true, updatedAt: now });
+    recordUndoMany(undo, 'delete', `Merged ${from.name} into ${to.name}`);
+    return acts.length;
+  });
+}
+
+export interface AssetAssignment {
+  /** One asset, or null for none. Ignored when allocations are given. */
+  assetRef: AssetRef | null;
+  /** A split across several assets, adding up to the activity's amount. */
+  allocations?: Array<{ asset: AssetRef; amount: Cents }> | null;
+}
+
+/** Resolves an assignment to the fields stored on the activity. Throws when a split doesn't add up. */
+async function assignmentFields(kind: InvestmentActivityKind, amount: Cents, typeId: string | null, as: AssetAssignment): Promise<Pick<InvestmentActivity, 'assetId' | 'allocations'>> {
+  if (as.allocations?.length) {
+    if (!PURCHASE_KINDS.has(kind)) throw new Error('Only an investment or a purchase can be split across assets.');
+    const ids: string[] = [];
+    for (const p of as.allocations) ids.push(await resolveAssetRef(p.asset, typeId));
+    const parts = as.allocations.map((p, i) => ({ key: ids[i], amount: p.amount }));
+    const problem = splitProblem(amount, parts);
+    if (problem) throw new Error(problem);
+    return { assetId: null, allocations: parts.map((p) => ({ assetId: p.key, amount: p.amount })) };
+  }
+  if (as.assetRef && ASSET_KINDS.has(kind)) return { assetId: await resolveAssetRef(as.assetRef, typeId), allocations: null };
+  return { assetId: null, allocations: null };
+}
+
+/**
+ * Sets what an existing record bought, and nothing else: one asset, a split,
+ * or none. Writes the investment record only. No transaction is created or
+ * changed, and the amount, date, accounts and budget stay exactly as they were.
+ */
+export async function setActivityAssets(id: string, as: AssetAssignment): Promise<void> {
+  await db.transaction('rw', [db.investmentActivities, db.investmentAssets], async () => {
+    const a = await db.investmentActivities.get(id);
+    if (!a || a.deleted) throw new Error('That investment no longer exists.');
+    const fields = await assignmentFields(a.kind, a.amount, a.typeId, as);
+    recordUndo('investmentActivities', id, a, 'edit');
+    await db.investmentActivities.put({ ...a, ...fields, asset: fields.assetId || fields.allocations ? '' : a.asset, updatedAt: Date.now() });
   });
 }
 
@@ -212,7 +415,12 @@ export interface ActivityInput {
   typeId?: string | null;
   date: ISODate;
   amount: Cents;
+  /** Free-text asset name. Kept only when no asset is chosen (records from before the asset list). */
   asset?: string;
+  /** The asset: chosen, new, or null for none. Leave out to keep what an edited record has. */
+  assetRef?: AssetRef | null;
+  /** A split across assets. Leave out to keep what an edited record has. */
+  allocations?: Array<{ asset: AssetRef; amount: Cents }> | null;
   quantity?: number | null;
   fees?: Cents | null;
   note?: string;
@@ -236,7 +444,7 @@ export interface ActivityInput {
 
 export type SaveResult = { id: string; status: 'saved' | 'already-logged' };
 
-const TABLES = () => [db.investmentActivities, db.investmentPlatforms, db.investmentTypes, db.accounts, db.categories, db.settings, db.transfers, db.expenses, db.incomes];
+const TABLES = () => [db.investmentActivities, db.investmentAssets, db.investmentPlatforms, db.investmentTypes, db.accounts, db.categories, db.settings, db.transfers, db.expenses, db.incomes];
 
 function problemOf(input: ActivityInput, crossFunding: boolean, crossWithdrawal: boolean): string | null {
   if (!(input.amount > 0)) return 'Enter an amount greater than zero.';
@@ -283,6 +491,14 @@ export async function saveActivity(input: ActivityInput, id?: string): Promise<S
     const fallback = defaultInvestmentCategory(await db.categories.toArray(), { investmentCategoryId: settings?.investmentCategoryId ?? null });
     const categoryId = categoryFor(input.typeId ?? null, platform, types, fallback);
 
+    // The asset: given in the input, or kept from the record being edited.
+    const assigned = 'assetRef' in input || 'allocations' in input;
+    const assetFields: Pick<InvestmentActivity, 'assetId' | 'allocations'> = assigned
+      ? await assignmentFields(input.kind, input.amount, input.typeId ?? null, { assetRef: input.assetRef ?? null, allocations: input.allocations ?? null })
+      : { assetId: existing?.assetId ?? null, allocations: existing?.allocations ?? null };
+    if (assetFields.allocations?.length && assetFields.allocations.reduce((n, p) => n + p.amount, 0) !== input.amount) throw new Error('The split no longer adds up to the amount. Update the parts.');
+    const assetText = assetFields.assetId || assetFields.allocations?.length ? '' : (input.asset ?? existing?.asset ?? '').trim();
+
     const base: InvestmentActivity = {
       ...(existing ?? {}),
       id: newId,
@@ -292,7 +508,8 @@ export async function saveActivity(input: ActivityInput, id?: string): Promise<S
       date: input.date,
       amount: input.amount,
       currency: platform.currency,
-      asset: input.asset?.trim() ?? '',
+      asset: assetText,
+      ...assetFields,
       quantity: input.quantity ?? null,
       fees: input.fees && input.fees > 0 ? input.fees : null,
       note: input.note?.trim() ?? '',
@@ -325,7 +542,15 @@ export async function saveActivity(input: ActivityInput, id?: string): Promise<S
       return { id: newId, status: 'saved' as const };
     }
 
-    const plan = planLedger(base, platform, accounts, categoryId, toPlatform);
+    // Only the asset, split, quantity or the like changed: the record alone is written. Its transactions stay as they are.
+    if (existing && ledgerSignature(existing) === ledgerSignature(base)) {
+      await db.investmentActivities.put({ ...base, txTable: existing.txTable ?? null, txId: existing.txId ?? null, managed: !!existing.managed, feeTxId: existing.feeTxId ?? null });
+      if (undo.length) recordUndoMany(undo, 'edit');
+      return { id: newId, status: 'saved' as const };
+    }
+
+    const assetName = await ledgerAssetName(base);
+    const plan = planLedger({ ...base, asset: assetName }, platform, accounts, categoryId, toPlatform);
     const occurrenceTxId = base.recurringId && base.occurrence ? occurrenceRowId(base.recurringId, base.occurrence) : null;
     const now = Date.now();
 
@@ -380,6 +605,16 @@ export async function saveActivity(input: ActivityInput, id?: string): Promise<S
   });
 }
 
+/** The asset name used in a created transaction's description ("Investment · Robinhood · Apple"). */
+async function ledgerAssetName(a: InvestmentActivity): Promise<string> {
+  if (a.assetId) return (await db.investmentAssets.get(a.assetId))?.name ?? '';
+  if (a.allocations?.length) {
+    const names = await Promise.all(a.allocations.map(async (p) => (await db.investmentAssets.get(p.assetId))?.name ?? ''));
+    return names.length <= 2 ? names.filter(Boolean).join(' + ') : `${names.length} assets`;
+  }
+  return a.asset;
+}
+
 /** Deletes an activity. Rows it created go with it (Undo brings both back); a linked transaction is kept as it is. */
 export async function deleteActivity(id: string): Promise<void> {
   await db.transaction('rw', [db.investmentActivities, db.transfers, db.expenses, db.incomes], async () => {
@@ -414,7 +649,7 @@ export async function deleteActivity(id: string): Promise<void> {
 export async function linkTransactions(platformId: string, drafts: LinkDraft[]): Promise<{ batch: string; linked: number }> {
   if (!drafts.length) throw new Error('Choose at least one transaction.');
   const batch = uid();
-  await db.transaction('rw', [db.investmentActivities, db.investmentPlatforms, db.accounts, db.expenses, db.transfers, db.incomes, db.loanEvents], async () => {
+  await db.transaction('rw', [db.investmentActivities, db.investmentAssets, db.investmentPlatforms, db.accounts, db.expenses, db.transfers, db.incomes, db.loanEvents], async () => {
     const platform = await db.investmentPlatforms.get(platformId);
     if (!platform || platform.deleted) throw new Error('That platform no longer exists.');
     const accounts = new Map((await db.accounts.toArray()).map((a) => [a.id, a]));
@@ -449,6 +684,7 @@ export async function linkTransactions(platformId: string, drafts: LinkDraft[]):
         if (accountId && accounts.get(accountId)?.id === platform.accountId) accountId = d.kind === 'withdrawal' ? t.toAccountId : t.fromAccountId;
       }
       const spendingExpense = d.table === 'expenses';
+      const assetId = d.assetRef && ASSET_KINDS.has(d.kind) ? await resolveAssetRef(d.assetRef, d.typeId) : null;
       rows.push({
         ...(existing ?? {}),
         id,
@@ -458,7 +694,9 @@ export async function linkTransactions(platformId: string, drafts: LinkDraft[]):
         date: tx.date,
         amount: d.amount,
         currency: platform.currency,
-        asset: d.asset.trim(),
+        asset: assetId ? '' : d.asset.trim(),
+        assetId,
+        allocations: null,
         quantity: null,
         fees: null,
         note: '',
@@ -482,7 +720,7 @@ export async function linkTransactions(platformId: string, drafts: LinkDraft[]):
 
 /** Changes how a linked transaction is recorded (kind, amount, type, whether it counts as investing). The transaction stays as it is. */
 export async function updateLink(id: string, d: Omit<LinkDraft, 'table' | 'id'> & { platformId?: string }): Promise<void> {
-  await db.transaction('rw', [db.investmentActivities, db.investmentPlatforms, db.expenses, db.transfers, db.incomes], async () => {
+  await db.transaction('rw', [db.investmentActivities, db.investmentAssets, db.investmentPlatforms, db.expenses, db.transfers, db.incomes], async () => {
     const a = await db.investmentActivities.get(id);
     if (!a || a.deleted || !a.txTable || !a.txId || a.managed) throw new Error('That link no longer exists.');
     const tx = await (db[a.txTable] as typeof db.expenses).get(a.txId);
@@ -491,6 +729,7 @@ export async function updateLink(id: string, d: Omit<LinkDraft, 'table' | 'id'> 
     if (problem) throw new Error(problem);
     const platform = d.platformId ? await db.investmentPlatforms.get(d.platformId) : await db.investmentPlatforms.get(a.platformId);
     if (!platform || platform.deleted) throw new Error('That platform no longer exists.');
+    const assetId = d.assetRef === undefined ? (a.assetId ?? null) : d.assetRef && ASSET_KINDS.has(d.kind) ? await resolveAssetRef(d.assetRef, d.typeId) : null;
     recordUndo('investmentActivities', id, a, 'edit');
     await db.investmentActivities.put({
       ...a,
@@ -500,7 +739,9 @@ export async function updateLink(id: string, d: Omit<LinkDraft, 'table' | 'id'> 
       amount: d.amount,
       allocated: d.allocated,
       typeId: d.typeId,
-      asset: d.asset.trim(),
+      assetId,
+      allocations: d.assetRef === undefined && a.amount === d.amount ? (a.allocations ?? null) : null,
+      asset: assetId ? '' : d.asset.trim() || (d.assetRef === undefined ? a.asset : ''),
       reclassify: a.txTable === 'expenses' && (d.kind === 'invest' || d.kind === 'deposit') ? d.reclassify : false,
       updatedAt: Date.now(),
     });

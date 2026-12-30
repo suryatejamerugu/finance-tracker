@@ -6,6 +6,7 @@ import type {
   Income,
   IncomeCategory,
   InvestmentActivity,
+  InvestmentAsset,
   InvestmentPlatform,
   InvestmentType,
   Loan,
@@ -28,8 +29,9 @@ export type Soft =
   | 'loanEvents'
   | 'investmentPlatforms'
   | 'investmentTypes'
-  | 'investmentActivities';
-type Row = Expense | Income | Transfer | Category | Account | IncomeCategory | SavingsGoal | RecurringEntry | Loan | LoanEvent | InvestmentPlatform | InvestmentType | InvestmentActivity;
+  | 'investmentActivities'
+  | 'investmentAssets';
+type Row = Expense | Income | Transfer | Category | Account | IncomeCategory | SavingsGoal | RecurringEntry | Loan | LoanEvent | InvestmentPlatform | InvestmentType | InvestmentActivity | InvestmentAsset;
 
 const TABLE_LABEL: Record<Soft, string> = {
   expenses: 'expense',
@@ -45,6 +47,7 @@ const TABLE_LABEL: Record<Soft, string> = {
   investmentPlatforms: 'platform',
   investmentTypes: 'investment type',
   investmentActivities: 'investment',
+  investmentAssets: 'asset',
 };
 
 export interface UndoState {

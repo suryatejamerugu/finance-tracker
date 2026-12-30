@@ -203,6 +203,8 @@ test('backup and restore keep investments once, with no duplicates', async ({ pa
   const snap = JSON.parse(readFileSync(file, 'utf8'));
   expect(snap.investmentPlatforms.length).toBe(platforms.length);
   expect(snap.investmentActivities.filter((a: Row) => !a.deleted).length).toBe(before.length);
+  expect(snap.investmentAssets.length).toBe(live(await rows(page, 'investmentAssets')).length);
+  const assets = live(await rows(page, 'investmentAssets')).map((a) => a.id).sort();
 
   for (let i = 0; i < 2; i++) {
     await page.locator('input[type=file]').setInputFiles(file);
@@ -212,6 +214,8 @@ test('backup and restore keep investments once, with no duplicates', async ({ pa
   }
   expect(live(await rows(page, 'investmentActivities')).map((a) => a.id).sort()).toEqual(before);
   expect(live(await rows(page, 'investmentPlatforms')).map((a) => a.id).sort()).toEqual(platforms);
+  expect(live(await rows(page, 'investmentAssets')).map((a) => a.id).sort()).toEqual(assets);
+  expect(assets.length).toBeGreaterThan(0);
 });
 
 test('a platform statement exports as PDF and CSV on the device', async ({ page }) => {
@@ -238,4 +242,250 @@ test('platform pickers follow the order you set', async ({ page }) => {
   await expect(link.getByLabel('Platform')).toHaveValue('demo-iplat-index');
   const options = await link.getByLabel('Platform').locator('option').allInnerTexts();
   expect(options).toEqual(['Index Brokerage (USD)', 'Comet Exchange (USD)', 'Kaveri Mutual Fund (INR)', 'Acme 401(k) (USD)']);
+});
+
+/* ------------------------- Platform management ------------------------- */
+
+async function platformMenu(page: Page, sheet: ReturnType<Page['getByRole']>, name: string, item: string) {
+  await sheet.getByRole('button', { name: `Manage ${name}` }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+test('platform menu: rename shows everywhere, archive and restore keep history', async ({ page }) => {
+  await openDemo(page);
+  const before = await transactions(page);
+  const sheet = await openInvestments(page, 'Platforms');
+  await platformMenu(page, sheet, 'Comet Exchange', 'Rename');
+  const form = page.getByRole('dialog', { name: 'Rename Comet Exchange' });
+  await expect(form.getByLabel('Platform name')).toBeFocused();
+  await form.getByLabel('Platform name').fill('Comet Pro');
+  await form.getByRole('button', { name: 'Save platform' }).click();
+  await expect(form).toBeHidden();
+  await expect(sheet.getByText('Comet Pro', { exact: true })).toBeVisible();
+  const comet = live(await rows(page, 'investmentPlatforms')).filter((p) => p.id === 'demo-iplat-comet');
+  expect(comet.map((p) => p.name)).toEqual(['Comet Pro']);
+  expect(live(await rows(page, 'investmentPlatforms')).length).toBe(4);
+
+  const activities = live(await rows(page, 'investmentActivities')).filter((a) => a.platformId === 'demo-iplat-comet').length;
+  await platformMenu(page, sheet, 'Comet Pro', 'Archive');
+  await expect(sheet.getByRole('heading', { name: 'Archived' })).toBeVisible();
+  expect(live(await rows(page, 'investmentActivities')).filter((a) => a.platformId === 'demo-iplat-comet').length).toBe(activities);
+  await platformMenu(page, sheet, 'Comet Pro', 'Restore');
+  await expect(sheet.getByRole('heading', { name: 'Archived' })).toBeHidden();
+  expect(await transactions(page)).toBe(before);
+});
+
+test('deleting a platform: unused ones go after a confirm, used ones move their records first', async ({ page }) => {
+  await openDemo(page);
+  const before = await transactions(page);
+  const checking = await balance(page, 'Everyday Checking');
+  const sheet = await openInvestments(page, 'Platforms');
+
+  // An unused platform is simply deleted.
+  await sheet.getByRole('button', { name: 'Add platform' }).click();
+  const add = page.getByRole('dialog', { name: 'Add a platform' });
+  await add.getByLabel('Platform name').fill('Spare Broker');
+  await add.getByRole('button', { name: 'Add platform' }).click();
+  await expect(add).toBeHidden();
+  await platformMenu(page, sheet, 'Spare Broker', 'Delete platform');
+  let dlg = page.getByRole('dialog', { name: 'Delete Spare Broker' });
+  await expect(dlg.getByText('Spare Broker has no investment records.')).toBeVisible();
+  await dlg.getByRole('button', { name: 'Delete platform' }).click();
+  await expect(dlg).toBeHidden();
+  await expect(sheet.getByText('Spare Broker')).toHaveCount(0);
+
+  // A platform with records shows the count and offers archive or move.
+  const comet = live(await rows(page, 'investmentActivities')).filter((a) => a.platformId === 'demo-iplat-comet');
+  expect(comet.length).toBeGreaterThan(2);
+  await platformMenu(page, sheet, 'Comet Exchange', 'Delete platform');
+  dlg = page.getByRole('dialog', { name: 'Delete Comet Exchange' });
+  await expect(dlg.getByText(`Comet Exchange has ${comet.length} investment records`, { exact: false })).toBeVisible();
+  await dlg.getByText('Move its records to another platform, then delete it').click();
+  await dlg.getByLabel('Move the records to').selectOption({ label: 'Index Brokerage · Individual' });
+  await dlg.getByRole('button', { name: `Move ${comet.length} records and delete` }).click();
+  await expect(dlg).toBeHidden();
+
+  const after = live(await rows(page, 'investmentActivities'));
+  expect(after.filter((a) => a.platformId === 'demo-iplat-comet').length).toBe(0);
+  expect(after.filter((a) => comet.some((c) => c.id === a.id)).every((a) => a.platformId === 'demo-iplat-index')).toBe(true);
+  expect(live(await rows(page, 'investmentPlatforms')).some((p) => p.id === 'demo-iplat-comet')).toBe(false);
+  expect(await transactions(page)).toBe(before);
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  expect(await balance(page, 'Everyday Checking')).toBe(checking);
+});
+
+test('merging a platform moves its records into the other, and only into the same currency', async ({ page }) => {
+  await openDemo(page);
+  const before = await transactions(page);
+  const sheet = await openInvestments(page, 'Platforms');
+  // Kaveri (INR) has no other INR platform, so it can't be merged.
+  await sheet.getByRole('button', { name: 'Manage Kaveri Mutual Fund' }).click();
+  await expect(page.getByRole('menuitem', { name: /Merge into another platform/ })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  const n = live(await rows(page, 'investmentActivities')).filter((a) => a.platformId === 'demo-iplat-k401').length;
+  await platformMenu(page, sheet, 'Acme 401(k)', 'Merge into another platform');
+  const dlg = page.getByRole('dialog', { name: 'Merge Acme 401(k)' });
+  await dlg.getByLabel('Move the records to').selectOption({ label: 'Index Brokerage · Individual' });
+  await expect(dlg.getByText(`Acme 401(k) has ${n} investment records`, { exact: false })).toBeVisible();
+  await dlg.getByRole('button', { name: 'Merge into Index Brokerage' }).click();
+  await expect(dlg).toBeHidden();
+  expect(live(await rows(page, 'investmentActivities')).filter((a) => a.platformId === 'demo-iplat-k401').length).toBe(0);
+  expect(live(await rows(page, 'recurringEntries')).filter((r) => (r.investment as { platformId?: string } | undefined)?.platformId === 'demo-iplat-k401').length).toBe(0);
+  expect(await transactions(page)).toBe(before);
+});
+
+/* ------------------------------- Assets ------------------------------- */
+
+test('an asset typed once is reused, not duplicated, and its ticker finds it', async ({ page }) => {
+  await openDemo(page);
+  const assetsBefore = live(await rows(page, 'investmentAssets')).length;
+  for (const [typed, amount] of [['Tesla', '40'], ['tsla', '15']] as const) {
+    await page.locator('#sec-investments').getByRole('button', { name: 'New investment' }).click();
+    const form = page.getByRole('dialog', { name: 'Log an investment' });
+    await form.getByLabel('Platform', { exact: true }).selectOption({ label: 'Index Brokerage · Individual (USD)' });
+    const field = form.getByRole('combobox', { name: 'Asset' });
+    await field.fill(typed);
+    if (typed === 'Tesla') {
+      await form.getByRole('option', { name: 'Add “Tesla” as a new asset' }).click();
+      await form.getByLabel('Ticker for Tesla').fill('tsla');
+    } else {
+      await expect(form.getByRole('option', { name: /Tesla \(TSLA\)/ })).toBeVisible();
+      await form.getByRole('option', { name: /Tesla \(TSLA\)/ }).click();
+      await expect(field).toHaveValue('Tesla (TSLA)');
+    }
+    await form.getByRole('textbox', { name: 'Amount', exact: true }).fill(amount);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+  const assets = live(await rows(page, 'investmentAssets'));
+  expect(assets.length).toBe(assetsBefore + 1);
+  const tesla = assets.find((a) => a.name === 'Tesla')!;
+  expect(tesla.ticker).toBe('TSLA');
+  const acts = live(await rows(page, 'investmentActivities')).filter((a) => a.assetId === tesla.id);
+  expect(acts.map((a) => a.amount).sort()).toEqual([1500, 4000]);
+
+  // Typing the name of an existing asset as new shows the duplicate.
+  await page.locator('#sec-investments').getByRole('button', { name: 'New investment' }).click();
+  const form = page.getByRole('dialog', { name: 'Log an investment' });
+  await form.getByRole('combobox', { name: 'Asset' }).fill('  APPLE ');
+  await expect(form.getByRole('option', { name: /^Apple \(AAPL\)/ })).toBeVisible();
+  await expect(form.getByRole('option', { name: /as a new asset/ })).toHaveCount(0);
+});
+
+test('giving past records an asset changes no transaction, amount, date or balance', async ({ page }) => {
+  await openDemo(page);
+  // Two purchases with no asset, like ones logged before assets existed.
+  for (const [amount, date] of [['50', '2026-11-05'], ['10', '2026-10-27']]) {
+    await page.locator('#sec-investments').getByRole('button', { name: 'New investment' }).click();
+    const form = page.getByRole('dialog', { name: 'Log an investment' });
+    await form.getByLabel('Platform', { exact: true }).selectOption({ label: 'Comet Exchange (USD)' });
+    await form.getByRole('textbox', { name: 'Amount', exact: true }).fill(amount);
+    await form.getByLabel('Date').fill(date);
+    await form.getByRole('group', { name: 'Money came from' }).getByRole('button', { name: 'My account' }).click();
+    await form.getByLabel('Funding account').selectOption({ label: 'Everyday Checking (USD)' });
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+  }
+  const before = await transactions(page);
+  const checking = await balance(page, 'Everyday Checking');
+  const actsBefore = live(await rows(page, 'investmentActivities')).length;
+
+  const sheet = await openInvestments(page, 'Activity');
+  for (const [date, asset] of [['2026-11-05', 'NVIDIA'], ['2026-10-27', 'Apple']]) {
+    await sheet.getByRole('button', { name: `Edit Investment on ${date}` }).filter({ visible: true }).first().click();
+    const form = page.getByRole('dialog', { name: 'Edit investment' });
+    await form.getByRole('combobox', { name: 'Asset' }).fill(asset);
+    await form.getByRole('option', { name: new RegExp(`^${asset} \\(`) }).click();
+    await expect(form.getByText(/Only the details of this record/)).toBeVisible();
+    await form.getByRole('button', { name: 'Save changes' }).click();
+    await expect(form).toBeHidden();
+  }
+  expect(await transactions(page)).toBe(before);
+  expect(live(await rows(page, 'investmentActivities')).length).toBe(actsBefore);
+  const edited = live(await rows(page, 'investmentActivities')).filter((a) => a.platformId === 'demo-iplat-comet' && (a.date === '2026-11-05' || a.date === '2026-10-27') && !a.historical && (a.amount === 5000 || a.amount === 1000));
+  expect(edited.map((a) => [a.date, a.amount, a.assetId]).sort()).toEqual([
+    ['2026-10-27', 1000, 'demo-asset-aapl'],
+    ['2026-11-05', 5000, 'demo-asset-nvda'],
+  ]);
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  expect(await balance(page, 'Everyday Checking')).toBe(checking);
+});
+
+test('a split purchase takes the money once and shows each asset’s part', async ({ page }) => {
+  await openDemo(page);
+  const checking = await balance(page, 'Everyday Checking');
+  const transfersBefore = live(await rows(page, 'transfers')).length;
+  await page.locator('#sec-investments').getByRole('button', { name: 'New investment' }).click();
+  const form = page.getByRole('dialog', { name: 'Log an investment' });
+  await form.getByLabel('Platform', { exact: true }).selectOption({ label: 'Index Brokerage · Individual (USD)' });
+  await form.getByRole('textbox', { name: 'Amount', exact: true }).fill('500');
+  await form.getByRole('group', { name: 'Money came from' }).getByRole('button', { name: 'My account' }).click();
+  await form.getByLabel('Funding account').selectOption({ label: 'Everyday Checking (USD)' });
+  await form.getByRole('button', { name: 'Split across assets' }).click();
+  await form.getByRole('button', { name: 'Add asset' }).click();
+  const parts: Array<[string, string]> = [['Apple', '200'], ['NVIDIA', '200'], ['Bitcoin', '100']];
+  for (const [i, [name, amount]] of parts.entries()) {
+    await form.getByRole('combobox', { name: `Asset ${i + 1}` }).fill(name);
+    await form.getByRole('option', { name: new RegExp(`^${name} \\(`) }).click();
+    await form.getByRole('textbox', { name: `Amount for asset ${i + 1}` }).fill(amount);
+  }
+  // Over the total is refused until it matches.
+  await form.getByRole('textbox', { name: 'Amount for asset 3' }).fill('150');
+  await expect(form.getByText('$50.00 over the amount')).toBeVisible();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form.getByText('The parts add up to more than the amount.')).toBeVisible();
+  await form.getByRole('textbox', { name: 'Amount for asset 3' }).fill('100');
+  await expect(form.getByText('Adds up to $500.00')).toBeVisible();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+
+  await expect.poll(() => balance(page, 'Everyday Checking')).toBe(checking - 50000);
+  expect(live(await rows(page, 'transfers')).length).toBe(transfersBefore + 1);
+  const split = live(await rows(page, 'investmentActivities')).find((a) => a.amount === 50000 && Array.isArray(a.allocations) && (a.allocations as unknown[]).length === 3)!;
+  expect(split.allocations).toEqual([
+    { assetId: 'demo-asset-aapl', amount: 20000 },
+    { assetId: 'demo-asset-nvda', amount: 20000 },
+    { assetId: 'demo-asset-btc', amount: 10000 },
+  ]);
+});
+
+test('the breakdown by asset combines platforms and opens an asset’s history', async ({ page }) => {
+  await openDemo(page);
+  const sheet = await openInvestments(page, 'Breakdown');
+  await sheet.getByRole('group', { name: 'Breakdown view' }).getByRole('button', { name: 'Asset', exact: true }).click();
+  const table = sheet.getByRole('table', { name: 'Recorded investment by asset' });
+  await expect(table.getByText('Asset not specified')).toBeVisible();
+  const btc = table.getByRole('row').filter({ has: page.getByRole('button', { name: 'Open Bitcoin (BTC)' }) });
+  await expect(btc).toContainText('Comet Exchange');
+  await expect(btc).toContainText('Index Brokerage');
+  await btc.getByRole('button', { name: 'Open Bitcoin (BTC)' }).click();
+  const detail = page.getByRole('dialog', { name: 'Bitcoin history' });
+  await expect(detail.getByText('Not its value today', { exact: false })).toBeVisible();
+  await expect(detail.getByText('Part of $500.00 split')).toBeVisible();
+  await expect(detail.getByRole('img', { name: /Recorded purchases of Bitcoin by month/ })).toBeVisible();
+  // Recorded amounts only: no percentages, prices, current value or profit and loss.
+  await expect(detail).not.toContainText(/%|current value|market price|P\/L|unrealized/i);
+  for (const view of ['By period', 'Platform', 'Type', 'Funding account', 'Currency']) {
+    await detail.getByRole('button', { name: 'Close' }).isVisible().then((v) => (v ? detail.getByRole('button', { name: 'Close' }).click() : undefined));
+    await sheet.getByRole('group', { name: 'Breakdown view' }).getByRole('button', { name: view, exact: true }).click();
+  }
+  await expect(sheet.getByText('Kept apart. Amounts in different currencies are never added together.')).toBeVisible();
+});
+
+test('Escape closes only the sheet on top', async ({ page }) => {
+  await openDemo(page);
+  const sheet = await openInvestments(page, 'Platforms');
+  await sheet.getByRole('button', { name: 'Manage Comet Exchange' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(sheet).toBeVisible();
+  await platformMenu(page, sheet, 'Comet Exchange', 'Rename');
+  const form = page.getByRole('dialog', { name: 'Rename Comet Exchange' });
+  await expect(form).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(form).toBeHidden();
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
 });

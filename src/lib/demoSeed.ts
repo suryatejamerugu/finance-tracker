@@ -9,6 +9,7 @@ import type {
   IncomeCategory,
   IncomeTreatment,
   InvestmentActivity,
+  InvestmentAsset,
   InvestmentPlatform,
   ISODate,
   Loan,
@@ -494,6 +495,18 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     platform('k401', 'Acme 401(k)', 'Traditional', 'USD', 'retirement', 'shield', '#7C3AED', A('k401'), 3),
   ];
   const P = (key: string) => investmentPlatforms.find((x) => x.id === id('iplat', key))!;
+  // Assets: names and tickers only, never prices. One record below keeps a
+  // free-text name from before the asset list, and the 401(k) has none.
+  const asset = (key: string, name: string, ticker: string, typeId: string): InvestmentAsset => ({ id: id('asset', key), name, ticker, typeId, notes: '', status: 'active', updatedAt: T, deleted: false });
+  const investmentAssets: InvestmentAsset[] = [
+    asset('vti', 'Vanguard Total Stock Market ETF', 'VTI', 'inv-etfs'),
+    asset('aapl', 'Apple', 'AAPL', 'inv-stocks'),
+    asset('nvda', 'NVIDIA', 'NVDA', 'inv-stocks'),
+    asset('btc', 'Bitcoin', 'BTC', 'inv-crypto'),
+    asset('eth', 'Ethereum', 'ETH', 'inv-crypto'),
+    asset('flexi', 'Kaveri Flexi Cap Fund', '', 'inv-mutual-funds'),
+  ];
+  const AS = (key: string) => id('asset', key);
   recurringEntries.push(
     rec('sip', 'Kaveri SIP', 'transfer', 1000000, 'nre', null, 10, 'chart-bar', '#10B981', 10, { toAccountId: null, transferKind: 'transfer', anchorDate: day(first.y, first.m, 10), investment: { platformId: id('iplat', 'kaveri'), typeId: 'inv-mutual-funds', funding: 'tracked' } }),
     rec('k401', 'Acme 401(k) payroll', 'transfer', 50000, 'k401', null, 15, 'shield', '#7C3AED', 11, { accountId: null, toAccountId: A('k401'), transferKind: 'transfer', anchorDate: day(first.y, first.m, 15), investment: { platformId: id('iplat', 'k401'), typeId: 'inv-401k', funding: 'untracked' } }),
@@ -504,7 +517,7 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     const pl = P(platformKey);
     const row: InvestmentActivity = { id: activityId, platformId: pl.id, typeId: null, currency: pl.currency, asset: '', note: '', updatedAt: T, deleted: false, ...a };
     if (ledgerKey) {
-      const plan = planLedger(row, pl, accounts, C('invest'));
+      const plan = planLedger({ ...row, asset: row.assetId ? (investmentAssets.find((x) => x.id === row.assetId)?.name ?? '') : row.asset }, pl, accounts, C('invest'));
       if (plan.transfer) {
         const txId = id('t', `inv-${ledgerKey}`);
         transfers.push({ ...plan.transfer, id: txId, updatedAt: T, deleted: false });
@@ -524,21 +537,21 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     activity(investmentLinkId(table, txId), platformKey, { txTable: table, txId, managed: false, batch: id('batch', 'history'), ...a });
 
   // History linked from existing transactions: nothing about them changes.
-  for (const t of transfers.filter((x) => x.name === 'Monthly investing')) link('transfers', t.id, 'index', { kind: 'invest', date: t.date, amount: t.amount, typeId: 'inv-etfs', asset: 'VTI', funding: 'tracked', accountId: t.fromAccountId });
-  for (const i of incomes.filter((x) => x.name === 'Quarterly dividend')) link('incomes', i.id, 'index', { kind: 'dividend', date: i.date, amount: i.amount, typeId: 'inv-etfs', asset: 'VTI', sourceId: i.sourceId, accountId: i.accountId });
+  for (const t of transfers.filter((x) => x.name === 'Monthly investing')) link('transfers', t.id, 'index', { kind: 'invest', date: t.date, amount: t.amount, typeId: 'inv-etfs', assetId: AS('vti'), funding: 'tracked', accountId: t.fromAccountId });
+  for (const i of incomes.filter((x) => x.name === 'Quarterly dividend')) link('incomes', i.id, 'index', { kind: 'dividend', date: i.date, amount: i.amount, typeId: 'inv-etfs', assetId: AS('vti'), sourceId: i.sourceId, accountId: i.accountId });
   // Records from before tracking began: no balance changes.
   const back = (months_: number) => { const d = new Date(Date.UTC(first.y, first.m - 1 - months_, 6)); return day(d.getUTCFullYear(), d.getUTCMonth() + 1, 6); };
   activity(id('inv', 'index-past'), 'index', { kind: 'invest', date: back(20), amount: 850000, typeId: 'inv-index-funds', asset: 'Total market index', funding: 'untracked', historical: true, note: 'Opening investments, before tracking here' });
-  activity(id('inv', 'comet-past'), 'comet', { kind: 'invest', date: back(10), amount: 100000, typeId: 'inv-crypto', asset: 'BTC', funding: 'untracked', historical: true, reference: 'CX-1187' });
+  activity(id('inv', 'comet-past'), 'comet', { kind: 'invest', date: back(10), amount: 100000, typeId: 'inv-crypto', assetId: AS('btc'), funding: 'untracked', historical: true, reference: 'CX-1187' });
   activity(id('inv', 'k401-rollover'), 'k401', { kind: 'invest', date: back(14), amount: 1800000, typeId: 'inv-401k', funding: 'untracked', historical: true, note: 'Rollover from a previous employer plan' });
 
   for (const { y, m, i } of months) {
     const D = (d: number) => day(y, m, d);
     // Crypto: $150 from checking each month after the first, with a $1.50 fee.
-    if (i >= 1) activity(id('inv', `comet-${i}`), 'comet', { kind: 'invest', date: D(8), amount: 15000, fees: 150, typeId: 'inv-crypto', asset: i % 2 ? 'BTC' : 'ETH', funding: 'tracked', accountId: A('checking') }, `comet-${i}`);
+    if (i >= 1) activity(id('inv', `comet-${i}`), 'comet', { kind: 'invest', date: D(8), amount: 15000, fees: 150, typeId: 'inv-crypto', assetId: AS(i % 2 ? 'btc' : 'eth'), funding: 'tracked', accountId: A('checking') }, `comet-${i}`);
     // SIP: ₹10,000 from the NRE account, logged from the recurring entry.
     const sipDue = D(10);
-    activity(occurrenceActivityId(id('rec', 'sip'), sipDue), 'kaveri', { kind: 'invest', date: sipDue, amount: 1000000, typeId: 'inv-mutual-funds', asset: 'Kaveri Flexi Cap', funding: 'tracked', accountId: A('nre'), recurringId: id('rec', 'sip'), occurrence: sipDue }, `sip-${i}`);
+    activity(occurrenceActivityId(id('rec', 'sip'), sipDue), 'kaveri', { kind: 'invest', date: sipDue, amount: 1000000, typeId: 'inv-mutual-funds', assetId: AS('flexi'), funding: 'tracked', accountId: A('nre'), recurringId: id('rec', 'sip'), occurrence: sipDue }, `sip-${i}`);
     // 401(k): $500 from payroll (not tracked here) and a $250 employer match.
     const k401Due = D(15);
     activity(occurrenceActivityId(id('rec', 'k401'), k401Due), 'k401', { kind: 'invest', date: k401Due, amount: 50000, typeId: 'inv-401k', funding: 'untracked', note: 'Payroll deduction', recurringId: id('rec', 'k401'), occurrence: k401Due }, `k401-${i}`);
@@ -547,10 +560,11 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
   // A deposit then a purchase from that cash: $500 invested, not $1,000.
   const m3 = months[3];
   activity(id('inv', 'index-deposit'), 'index', { kind: 'deposit', date: day(m3.y, m3.m, 4), amount: 50000, funding: 'tracked', accountId: A('checking') }, 'index-deposit');
-  activity(id('inv', 'index-buy'), 'index', { kind: 'buy', date: day(m3.y, m3.m, 5), amount: 50000, typeId: 'inv-stocks', asset: 'MSFT', quantity: 1.2 });
+  // The purchase is split across three assets: $200 + $200 + $100 = the $500, counted once.
+  activity(id('inv', 'index-buy'), 'index', { kind: 'buy', date: day(m3.y, m3.m, 5), amount: 50000, typeId: 'inv-stocks', allocations: [{ assetId: AS('aapl'), amount: 20000 }, { assetId: AS('nvda'), amount: 20000 }, { assetId: AS('btc'), amount: 10000 }] });
   // Some crypto taken back out to checking. Not income.
   const m4 = months[4];
-  activity(id('inv', 'comet-out'), 'comet', { kind: 'withdrawal', date: day(m4.y, m4.m, 21), amount: 30000, typeId: 'inv-crypto', asset: 'BTC', accountId: A('checking') }, 'comet-out');
+  activity(id('inv', 'comet-out'), 'comet', { kind: 'withdrawal', date: day(m4.y, m4.m, 21), amount: 30000, typeId: 'inv-crypto', assetId: AS('btc'), accountId: A('checking') }, 'comet-out');
 
   const savingsGoals: SavingsGoal[] = [
     { id: id('goal', 'emergency'), name: 'Emergency fund', targetAmount: 2000000, savedAmount: 0, currency: 'USD', icon: 'shield-alert', color: '#2F7A55', order: 0, accountId: A('savings'), updatedAt: T, deleted: false },
@@ -575,6 +589,7 @@ export function buildDemoSnapshot(today: ISODate): Snapshot {
     investmentPlatforms,
     investmentTypes: [],
     investmentActivities: investmentActivities.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),
+    investmentAssets,
     settings: { id: 'settings', currency: 'USD', locale: 'en-US', updatedAt: T },
   };
 }

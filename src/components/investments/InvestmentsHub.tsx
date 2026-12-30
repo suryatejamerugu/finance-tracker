@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { InvestmentPlatform, ISODate, ISOMonth } from '../../types';
 import { investmentOverview, investmentTypeList, liveActivities } from '../../lib/investments';
+import { distinctAssetCount } from '../../lib/investmentAssets';
 import { todayISO } from '../../lib/money';
 import { InvestmentsPanel } from './InvestmentsPanel';
 import { LogInvestmentSheet, type LogRequest } from './LogInvestmentSheet';
-import { PlatformFormSheet } from './PlatformFormSheet';
+import { PlatformFormSheet, type PlatformFocus } from './PlatformFormSheet';
 import { LinkInvestmentsSheet } from './LinkInvestmentsSheet';
 import { makeMoney, type InvestUIData } from './shared';
 import type { InvestTab } from './InvestmentDetailSheet';
@@ -22,7 +23,7 @@ export type InvestmentRequest =
 type Mode =
   | { kind: 'none' }
   | { kind: 'log'; req: LogRequest; n: number }
-  | { kind: 'platform'; editing: InvestmentPlatform | null }
+  | { kind: 'platform'; editing: InvestmentPlatform | null; focus?: PlatformFocus }
   | { kind: 'link'; platformId?: string; preselect?: string[] };
 
 /**
@@ -52,6 +53,7 @@ export function InvestmentsHub({
   const overview = useMemo(() => investmentOverview(data, today, month), [data, today, month]);
   const types = useMemo(() => investmentTypeList(data.investmentTypes), [data.investmentTypes]);
   const activities = useMemo(() => liveActivities(data), [data]);
+  const assetCount = useMemo(() => distinctAssetCount(activities, data.investmentAssets), [activities, data.investmentAssets]);
   const [mode, setMode] = useState<Mode>({ kind: 'none' });
   const [detail, setDetail] = useState<{ tab: InvestTab; platformId?: string; n: number } | null>(null);
   const [linked, setLinked] = useState<{ batch: string; count: number } | null>(null);
@@ -92,6 +94,7 @@ export function InvestmentsHub({
         onOpenPlatform={(id) => open('activity', id)}
         onAddPlatform={() => setMode({ kind: 'platform', editing: null })}
         onLink={() => setMode({ kind: 'link' })}
+        assetCount={assetCount}
       />
 
       {detail && (
@@ -109,7 +112,8 @@ export function InvestmentsHub({
             onClose={() => setDetail(null)}
             onLog={log}
             onAddPlatform={() => setMode({ kind: 'platform', editing: null })}
-            onEditPlatform={(p) => setMode({ kind: 'platform', editing: p })}
+            onEditPlatform={(p, focus) => setMode({ kind: 'platform', editing: p, focus })}
+            onToast={onToast}
             onLink={(platformId) => setMode({ kind: 'link', platformId })}
             onExportPdf={(p, f, t) => void exportPdf(p, f, t)}
             onChanged={onChanged}
@@ -136,6 +140,7 @@ export function InvestmentsHub({
         <PlatformFormSheet
           data={data}
           editing={mode.editing}
+          focus={mode.focus}
           defaultCurrency={defaultCurrency}
           onClose={() => setMode({ kind: 'none' })}
           onSaved={() => {

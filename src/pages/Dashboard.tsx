@@ -151,6 +151,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       investmentPlatforms,
       investmentTypes,
       investmentActivities,
+      investmentAssets,
       settings,
     ] = await Promise.all([
       db.accounts.toArray(),
@@ -167,6 +168,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       db.investmentPlatforms.toArray().then((r) => r.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))),
       db.investmentTypes.toArray(),
       db.investmentActivities.toArray(),
+      db.investmentAssets.toArray(),
       db.settings.get('settings'),
     ]);
     return {
@@ -183,6 +185,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
       investmentPlatforms,
       investmentTypes,
       investmentActivities,
+      investmentAssets,
       settings: settings ?? DEFAULT_SETTINGS,
     };
   }, []);
