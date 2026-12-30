@@ -10,6 +10,8 @@ export const HIDDEN_AMOUNT = '••••';
  * rather than the 100 that 1.005 * 100 = 100.49999… would give.
  */
 export function parseAmount(input: string): Cents | null {
+  // Letters between digits ("1e9", "12o0") are a typo, not a number to guess at.
+  if (/\d\s*[a-z]+\s*\d/i.test(input)) return null;
   const cleaned = input.replace(/[^0-9.\-]/g, '').trim();
   const m = /^(-?)(\d*)(?:\.(\d*))?$/.exec(cleaned);
   if (!m || (!m[2] && !m[3])) return null;

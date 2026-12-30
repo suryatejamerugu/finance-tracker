@@ -204,7 +204,22 @@ export function AddModal({
   const isCredit = effectiveIncomeKind === 'refund' || effectiveIncomeKind === 'reimbursement' || effectiveIncomeKind === 'reward';
   const refundCandidates = recentExpenses.filter((e) => !e.deleted && (accountById.get(e.accountId ?? '')?.currency ?? currency) === rowCurrency).slice(0, 60);
 
+  // One save at a time: a double click or Enter-then-click must never write the row twice.
+  const inFlight = useRef(false);
+  const [saving, setSaving] = useState(false);
   async function save() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    try {
+      await saveOnce();
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  }
+
+  async function saveOnce() {
     if (!name.trim()) {
       setError('Give it a name first');
       first.current?.focus();
@@ -212,6 +227,10 @@ export function AddModal({
     }
     if (cents === null || (cents === 0 && kind !== 'account')) {
       setError('Enter an amount');
+      return;
+    }
+    if (cents < 0 && kind !== 'account') {
+      setError(kind === 'expense' ? 'Enter a positive amount. For money coming back, log income and choose Refund.' : 'Enter a positive amount.');
       return;
     }
 
@@ -649,7 +668,9 @@ export function AddModal({
         <button
           type="button"
           onClick={() => void save()}
-          className="press mt-5 w-full rounded-full bg-brand-gradient py-3 text-[15px] font-medium text-on-cta shadow-card hover:shadow-card-hover"
+          disabled={saving}
+          aria-busy={saving}
+          className="press mt-5 w-full disabled:opacity-60 rounded-full bg-brand-gradient py-3 text-[15px] font-medium text-on-cta shadow-card hover:shadow-card-hover"
         >
           {editing ? 'Save changes' : 'Save'}
         </button>

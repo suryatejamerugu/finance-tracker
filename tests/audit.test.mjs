@@ -65,4 +65,13 @@ const breakdown = (cats, expenses) => {
   eq('AUD-03 other currencies are ignored', other.note, null);
 }
 
+// AUD-06: letters inside a number were stripped, so "1e9" saved as $19.00.
+{
+  const money = load(resolve(here, '../src/lib/money.ts'));
+  eq('AUD-06 "1e9" is refused', money.parseAmount('1e9'), null);
+  eq('AUD-06 "12o0" is refused', money.parseAmount('12o0'), null);
+  eq('AUD-06 symbols and separators still parse', ['$1,234.56', '₹ 1,00,000', 'USD 12', '0.005'].map(money.parseAmount), [123456, 10000000, 1200, 1]);
+  eq('AUD-06 beyond safe precision is refused, not rounded', money.parseAmount('99999999999999.99'), null);
+}
+
 process.exit(done() ? 1 : 0);

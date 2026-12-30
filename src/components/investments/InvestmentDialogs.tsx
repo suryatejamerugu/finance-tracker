@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { InvestmentFunding, RecurrenceFrequency, RecurringEntry } from '../../types';
 import { duplicateType, investmentTypeList, type ResolvedType } from '../../lib/investments';
 import { saveRecurringInvestment, saveType } from '../../lib/investmentStore';
@@ -20,7 +20,10 @@ export function TypeFormSheet({ data, editing, onClose, onSaved }: { data: Inves
   const [error, setError] = useState<string | null>(null);
   const dup = name.trim() ? duplicateType(list, name, editing?.id) : null;
 
+  const busy = useRef(false);
   async function save(close: () => void) {
+    if (busy.current) return;
+    busy.current = true;
     setError(null);
     try {
       await saveType({ name, icon, color, categoryId: categoryId || null }, editing?.id);
@@ -28,6 +31,8 @@ export function TypeFormSheet({ data, editing, onClose, onSaved }: { data: Inves
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+    } finally {
+      busy.current = false;
     }
   }
 
@@ -101,18 +106,23 @@ export function RecurringInvestmentSheet({ data, editing, platformId: initialPla
   const platform = platforms.find((p) => p.id === platformId);
   const account = accounts.find((a) => a.id === accountId);
   const amountCurrency = funding === 'tracked' && account ? account.currency : (platform?.currency ?? 'USD');
+  const busy = useRef(false);
 
   async function save(close: () => void) {
     setError(null);
     const c = parseAmount(amount);
     if (!platform) return setError('Choose a platform.');
     if (c == null || c <= 0) return setError('Enter the amount.');
+    if (busy.current) return;
+    busy.current = true;
     try {
       await saveRecurringInvestment({ platformId, typeId: typeId || null, amount: c, frequency, nextDate, funding, accountId: funding === 'tracked' ? accountId : null }, editing?.id);
       onSaved();
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+    } finally {
+      busy.current = false;
     }
   }
 

@@ -64,3 +64,22 @@ test('category suggestions come from history and never override a choice', async
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Groceries again');
   await expect(category.locator('option:checked')).toHaveText('Travel');
 });
+
+test('a double click on Save writes one transaction, and negative amounts are refused', async ({ page }) => {
+  await openDemo(page);
+  const before = await countRows(page, 'ledgerlight-demo', TX_STORES);
+  await runCommand(page, 'new expense');
+  const d = page.getByRole('dialog', { name: 'New expense' });
+  await d.getByRole('textbox', { name: 'Name', exact: true }).fill('Double click');
+  await d.getByLabel(/Amount/).first().fill('-5');
+  await d.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(d.getByRole('alert')).toHaveText(/Enter a positive amount/);
+  await d.getByLabel(/Amount/).first().fill('1e9');
+  await d.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(d.getByRole('alert')).toHaveText('Enter an amount');
+  await d.getByLabel(/Amount/).first().fill('5');
+  await d.getByRole('button', { name: 'Save', exact: true }).dblclick();
+  await expect(d).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(await countRows(page, 'ledgerlight-demo', TX_STORES)).toBe(before + 1);
+});
