@@ -489,3 +489,112 @@ test('Escape closes only the sheet on top', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
 });
+
+/* ---------------------------- Filters and reconciliation ---------------------------- */
+
+test('Overview filters by platform and type, and every figure follows', async ({ page }) => {
+  await openDemo(page);
+  const sheet = await openInvestments(page);
+  const purchases = sheet.locator('dt', { hasText: /^Gross recorded purchases$/ }).first().locator('xpath=following-sibling::dd[1]');
+  const all = await purchases.textContent();
+  await sheet.getByLabel('Show platform').selectOption({ label: 'Index Brokerage · Individual' });
+  await sheet.getByLabel('Show type').selectOption({ label: 'Stocks' });
+  // The demo split: $500 bought as $200 Apple, $200 NVIDIA and $100 Bitcoin. Only $400 is stocks.
+  await expect(purchases).toContainText('$400.00');
+  const byType = sheet.getByRole('heading', { name: 'Invested by type' }).locator('..');
+  await expect(byType).toContainText('Stocks');
+  await expect(byType).not.toContainText('Crypto');
+  await sheet.getByLabel('Show type').selectOption({ label: 'Crypto' });
+  await expect(purchases).toContainText('$100.00');
+  await sheet.getByRole('group', { name: 'Investment sections' }).getByRole('button', { name: 'Breakdown', exact: true }).click();
+  await sheet.getByRole('group', { name: 'Breakdown view' }).getByRole('button', { name: 'Asset', exact: true }).click();
+  const table = sheet.getByRole('table', { name: 'Recorded investment by asset' });
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await expect(table).toContainText('Bitcoin');
+  await sheet.getByRole('button', { name: 'Clear' }).click();
+  await sheet.getByRole('group', { name: 'Investment sections' }).getByRole('button', { name: 'Overview', exact: true }).click();
+  await expect(purchases).toHaveText(all!);
+});
+
+test('reconciling with a platform figure shows the difference, every record and why', async ({ page }) => {
+  await openDemo(page);
+  const before = await transactions(page);
+  const sheet = await openInvestments(page, 'Platforms');
+  await sheet.getByRole('button', { name: 'Manage Index Brokerage' }).click();
+  await page.getByRole('menuitem', { name: 'Reconcile with platform' }).click();
+  const r = page.getByRole('dialog', { name: 'Reconcile investments' });
+  await r.getByLabel('Investment type').selectOption({ label: 'Stocks' });
+  await r.getByRole('textbox', { name: 'Platform-reported amount' }).fill('410');
+  const summary = r.getByRole('region', { name: 'Reconciliation summary' });
+  await expect(summary).toContainText('$410.00');
+  await expect(summary).toContainText('$400.00');
+  await expect(summary).toContainText('+$10.00');
+  await expect(summary).toContainText('Not reconciled: $10.00 more on the platform.');
+  await expect(summary).toContainText('Likely the same measure');
+  const records = r.getByRole('table', { name: 'Reconciliation records' });
+  await r.getByLabel('Show', { exact: true }).selectOption('counted');
+  await expect(records.locator('tbody tr')).toHaveCount(1);
+  await expect(records).toContainText('Only 400.00 of this split is Stocks');
+  await r.getByLabel('Show', { exact: true }).selectOption('excluded');
+  await expect(records).toContainText('Another investment type');
+  await expect(records).toContainText('Cash on the platform, not tied to a type');
+  await r.getByLabel('Search records').fill('dividend');
+  await expect(records.locator('tbody tr').first()).toContainText('Dividend');
+  const [csv] = await Promise.all([page.waitForEvent('download'), r.getByRole('button', { name: 'Export CSV' }).click()]);
+  expect(csv.suggestedFilename()).toMatch(/^index-brokerage-stocks-reconciliation-\d{4}-\d{2}-\d{2}\.csv$/);
+  const text = readFileSync((await csv.path())!, 'utf8');
+  expect(text).toContain('Recorded 400.00; platform reports 410.00; difference 10.00; 1 records counted');
+  expect(text).toContain('demo-inv-index-buy');
+  // Matching the figure reconciles it. Nothing was written.
+  await r.getByRole('textbox', { name: 'Platform-reported amount' }).fill('400');
+  await expect(summary).toContainText('Reconciled: both show $400.00.');
+  expect(await transactions(page)).toBe(before);
+});
+
+test('a linked transaction edited later is caught, and the record can be matched without moving a balance', async ({ page }) => {
+  await openDemo(page);
+  const link = live(await rows(page, 'investmentActivities')).find((a) => a.txTable === 'transfers' && !a.managed && String(a.id).startsWith('invlink_'))!;
+  // Simulate editing the linked transaction in your history: $250.00 becomes $260.00.
+  await page.evaluate(
+    async ({ db, id }) => {
+      const req = indexedDB.open(db);
+      const conn = await new Promise<IDBDatabase>((res) => (req.onsuccess = () => res(req.result)));
+      const store = conn.transaction('transfers', 'readwrite').objectStore('transfers');
+      const row = await new Promise<Record<string, unknown>>((res) => {
+        const q = store.get(id);
+        q.onsuccess = () => res(q.result);
+      });
+      await new Promise((res) => {
+        const tx = conn.transaction('transfers', 'readwrite');
+        tx.objectStore('transfers').put({ ...row, amount: 26000, updatedAt: Date.now() });
+        tx.oncomplete = res;
+      });
+      conn.close();
+    },
+    { db: DEMO, id: link.txId as string },
+  );
+  await page.reload();
+  await expect(page.getByText('Income − spending').first()).toBeVisible();
+  const checking = await balance(page, 'Everyday Checking');
+  const before = await transactions(page);
+
+  const sheet = await openInvestments(page, 'Activity');
+  await expect(sheet.getByText(/linked transaction now says 260\.00, this record 250\.00/).first()).toBeVisible();
+  await sheet.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Reconcile with platform' }).click();
+  const r = page.getByRole('dialog', { name: 'Reconcile investments' });
+  await r.getByLabel('Platform', { exact: true }).selectOption({ label: 'Index Brokerage · Individual (USD)' });
+  await expect(r.getByText('A record differs from the transaction behind it')).toBeVisible();
+  await r.getByRole('button', { name: `Match the transaction for ${link.date}` }).click();
+  const confirm = r.getByRole('group', { name: 'Correct the record' });
+  await expect(confirm).toContainText('$250.00 → $260.00');
+  await confirm.getByRole('button', { name: 'Correct the record' }).click();
+  await expect(r.getByText('A record differs from the transaction behind it')).toBeHidden();
+  const fixed = live(await rows(page, 'investmentActivities')).find((a) => a.id === link.id)!;
+  expect([fixed.amount, fixed.date, fixed.platformId]).toEqual([26000, link.date, link.platformId]);
+  expect(await transactions(page)).toBe(before);
+  expect(live(await rows(page, 'investmentActivities')).length).toBe(live(await rows(page, 'investmentActivities')).length);
+  await r.getByRole('button', { name: 'Close' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  expect(await balance(page, 'Everyday Checking')).toBe(checking);
+});

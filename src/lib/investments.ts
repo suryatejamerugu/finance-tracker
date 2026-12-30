@@ -544,12 +544,16 @@ export function summarizePlatforms(data: InvestmentData, today: ISODate): Platfo
 }
 
 /** Figures per currency (never mixed) for activities matching `keep`. */
-export function figuresByCurrency(acts: InvestmentActivity[], keep: (a: InvestmentActivity) => boolean = () => true): Map<string, Figures> {
+/**
+ * Figures per currency. With `viewpoint` (a platform id), moves to and from
+ * that platform count, as they do on the Platforms tab.
+ */
+export function figuresByCurrency(acts: InvestmentActivity[], keep: (a: InvestmentActivity) => boolean = () => true, viewpoint?: string): Map<string, Figures> {
   const out = new Map<string, Figures>();
   for (const a of acts) {
     if (!keep(a)) continue;
     const f = out.get(a.currency) ?? zeroFigures();
-    addActivity(f, a);
+    addActivity(f, a, viewpoint);
     out.set(a.currency, f);
   }
   return out;
@@ -564,15 +568,15 @@ export interface InvestmentOverview {
   currencies: string[];
 }
 
-export function investmentOverview(data: InvestmentData, today: ISODate, month: ISOMonth = today.slice(0, 7)): InvestmentOverview {
+export function investmentOverview(data: InvestmentData, today: ISODate, month: ISOMonth = today.slice(0, 7), viewpoint?: string): InvestmentOverview {
   const acts = liveActivities(data);
   const platforms = summarizePlatforms(data, today);
-  const all = figuresByCurrency(acts);
+  const all = figuresByCurrency(acts, undefined, viewpoint);
   const currencies = [...new Set([...platforms.filter((p) => p.platform.status === 'active').map((p) => p.currency), ...all.keys()])];
   return {
     all,
-    month: figuresByCurrency(acts, (a) => a.date.startsWith(month)),
-    year: figuresByCurrency(acts, (a) => a.date.startsWith(month.slice(0, 4))),
+    month: figuresByCurrency(acts, (a) => a.date.startsWith(month), viewpoint),
+    year: figuresByCurrency(acts, (a) => a.date.startsWith(month.slice(0, 4)), viewpoint),
     platforms,
     activePlatforms: platforms.filter((p) => p.platform.status === 'active').length,
     currencies,
@@ -594,7 +598,7 @@ export interface Slice {
  * invested are shown apart as platform cash. A split investment counts each
  * part under its asset's type, so the parts add up to the investment once.
  */
-export function byType(acts: InvestmentActivity[], types: ResolvedType[], currency: string, assets: InvestmentAsset[] = []): Slice[] {
+export function byType(acts: InvestmentActivity[], types: ResolvedType[], currency: string, assets: InvestmentAsset[] | undefined): Slice[] {
   const map = new Map<string, Cents>();
   const index = assetIndex(assets);
   for (const a of acts) {
@@ -661,11 +665,11 @@ export interface MonthRow {
   cumulative: Cents;
 }
 
-export function monthlySeries(acts: InvestmentActivity[], currency: string, months: ISOMonth[]): MonthRow[] {
+export function monthlySeries(acts: InvestmentActivity[], currency: string, months: ISOMonth[], viewpoint?: string): MonthRow[] {
   const inCur = acts.filter((a) => a.currency === currency);
   return months.map((month) => {
-    const f = figuresByCurrency(inCur, (a) => a.date.startsWith(month)).get(currency) ?? zeroFigures();
-    const toDate = figuresByCurrency(inCur, (a) => a.date.slice(0, 7) <= month).get(currency) ?? zeroFigures();
+    const f = figuresByCurrency(inCur, (a) => a.date.startsWith(month), viewpoint).get(currency) ?? zeroFigures();
+    const toDate = figuresByCurrency(inCur, (a) => a.date.slice(0, 7) <= month, viewpoint).get(currency) ?? zeroFigures();
     return { month, putIn: f.putIn, yours: f.yours, fromOthers: f.fromOthers, invested: f.invested, withdrawn: f.withdrawn, cumulative: toDate.net };
   });
 }
@@ -704,13 +708,78 @@ export function activityRows(data: InvestmentData): ActivityRow[] {
       if (a.txTable && a.txId) {
         const row = rows(a.txTable).find((r) => r.id === a.txId);
         if (!row || row.deleted) warning = record === 'created' ? 'Its transaction was deleted from your history, so your balances no longer include it.' : 'The linked transaction was deleted.';
-        else tx = row.name;
+        else {
+          tx = row.name;
+          const drift = ledgerDrift(a, data);
+          if (drift?.amountDiffers) warning = `The ${record === 'created' ? 'transaction it created' : 'linked transaction'} now says ${plain(drift.txAmount)}, this record ${plain(drift.expectedAmount ?? a.amount)}. Totals use this record. Check it in Reconcile.`;
+          else if (drift?.dateDiffers) warning = `The ${record === 'created' ? 'transaction it created' : 'linked transaction'} is dated ${drift.txDate}, this record ${a.date}.`;
+        }
       }
       const to = a.kind === 'move' && a.toPlatformId ? platforms.get(a.toPlatformId) : null;
       const account = a.funding === 'third_party' || a.kind === 'contribution' ? a.payer || (a.contributor ? CONTRIBUTOR_LABELS[a.contributor] : 'Someone else') : a.accountId ? (accounts.get(a.accountId)?.name ?? 'Deleted account') : to ? `To ${to.name}` : a.funding === 'untracked' ? 'Not tracked here' : '';
       return { activity: a, platform: p?.name ?? 'Deleted platform', type: t?.name ?? '', typeColor: t?.color ?? p?.color ?? '#8A8F98', account, label: ACTIVITY_LABELS[a.kind], asset: activityAssetLabel(a, index), record, tx, warning };
     })
     .sort((x, y) => y.activity.date.localeCompare(x.activity.date) || y.activity.updatedAt - x.activity.updatedAt);
+}
+
+/* ------------------------------ Ledger drift ------------------------------ */
+
+export interface LedgerDrift {
+  table: LinkTable;
+  txId: string;
+  /** The transaction as it is in your history now. */
+  txAmount: Cents;
+  txDate: ISODate;
+  /** What the investment record expects it to be. */
+  expectedAmount: Cents | null;
+  amountDiffers: boolean;
+  dateDiffers: boolean;
+  /** The record can be corrected to the transaction without touching any balance. */
+  fixable: boolean;
+}
+
+type LedgerRow = { id: string; date: ISODate; amount: Cents; deleted: boolean; accountId?: string | null; fromAccountId?: string | null; toAccountId?: string | null };
+
+function ledgerRows(data: Pick<InvestmentData, 'expenses' | 'incomes' | 'transfers'>, t: LinkTable): LedgerRow[] {
+  return (t === 'expenses' ? data.expenses : t === 'incomes' ? data.incomes : data.transfers) as unknown as LedgerRow[];
+}
+
+/**
+ * Whether the transaction behind an investment record still says what the
+ * record says. Balances come from the transaction and investment totals from
+ * the record, so when a linked or created transaction is edited in your
+ * history afterwards the two can quietly disagree. Null when there is
+ * nothing to compare (no transaction, or it was deleted: that has its own
+ * warning).
+ */
+export function ledgerDrift(a: InvestmentActivity, data: Pick<InvestmentData, 'expenses' | 'incomes' | 'transfers' | 'accounts' | 'investmentPlatforms'>): LedgerDrift | null {
+  if (!a.txTable || !a.txId || a.deleted) return null;
+  const row = ledgerRows(data, a.txTable).find((r) => r.id === a.txId);
+  if (!row || row.deleted) return null;
+  let expected: Cents | null = null;
+  let simple = false;
+  if (a.managed) {
+    const platform = data.investmentPlatforms.find((p) => p.id === a.platformId);
+    if (!platform) return null;
+    const toPlatform = a.toPlatformId ? (data.investmentPlatforms.find((p) => p.id === a.toPlatformId) ?? null) : null;
+    const plan = planLedger(a, platform, data.accounts, null, toPlatform);
+    expected = a.txTable === 'transfers' ? (plan.transfer?.amount ?? null) : a.txTable === 'incomes' ? (plan.income?.amount ?? null) : (plan.fee?.amount ?? null);
+    simple = (a.kind === 'invest' || a.kind === 'deposit') && !(a.fees && a.fees > 0) && a.sourceAmount == null && !a.allocations?.length;
+  } else if (a.allocated != null) {
+    // Only part of the transaction was invested: it can't be smaller than that part.
+    expected = row.amount < a.allocated ? a.allocated : null;
+  } else if ((a.kind === 'invest' || a.kind === 'deposit' || a.kind === 'contribution' || a.kind === 'dividend') && a.sourceAmount == null && !(a.fees && a.fees > 0)) {
+    const accId = row.accountId ?? row.fromAccountId ?? row.toAccountId ?? null;
+    const acc = accId ? data.accounts.find((x) => x.id === accId) : null;
+    if (!acc || acc.currency === a.currency) {
+      expected = a.amount;
+      simple = !a.allocations?.length;
+    }
+  }
+  const amountDiffers = expected != null && expected !== row.amount;
+  const dateDiffers = row.date !== a.date;
+  if (!amountDiffers && !dateDiffers) return null;
+  return { table: a.txTable, txId: a.txId, txAmount: row.amount, txDate: row.date, expectedAmount: expected, amountDiffers, dateDiffers, fixable: simple || (!amountDiffers && dateDiffers) };
 }
 
 /* ---------------------------- Linking transactions ------------------------ */
@@ -905,11 +974,11 @@ export const occurrenceActivityId = (entryId: string, dueDate: ISODate) => `invo
 
 /* -------------------------------- Statement ------------------------------- */
 
-const csvCell = (v: string | number) => {
+export const csvCell = (v: string | number) => {
   const s = String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-const plain = (c: Cents) => (c / 100).toFixed(2);
+export const plain = (c: Cents) => (c / 100).toFixed(2);
 
 /** CSV of investment activity (one platform or all), with the definitions in a header block. */
 export function statementCsv(rows: ActivityRow[], title: string): string {

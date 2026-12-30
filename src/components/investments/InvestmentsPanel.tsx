@@ -1,5 +1,5 @@
 import { ChevronRight, Link2, Plus, TrendingUp } from 'lucide-react';
-import type { ISOMonth } from '../../types';
+import type { ISOMonth, InvestmentAsset } from '../../types';
 import { byType, type InvestmentOverview, type ResolvedType } from '../../lib/investments';
 import type { InvestmentActivity } from '../../types';
 import { monthLabel } from '../../lib/money';
@@ -30,6 +30,7 @@ export function InvestmentsPanel({
   onAddPlatform,
   onLink,
   assetCount = 0,
+  assets,
 }: {
   overview: InvestmentOverview;
   activities: InvestmentActivity[];
@@ -44,13 +45,15 @@ export function InvestmentsPanel({
   onAddPlatform: () => void;
   onLink: () => void;
   assetCount?: number;
+  /** Needed so split purchases and asset types count under the right investment type. */
+  assets: InvestmentAsset[] | undefined;
 }) {
   const active = overview.platforms.filter((p) => p.platform.status === 'active');
   const currencies = overview.currencies.filter((c) => overview.all.has(c) || active.some((p) => p.currency === c));
   const lead = currencies[0];
   const shown = [...active].sort((a, b) => b.all.net - a.all.net || a.platform.order - b.platform.order).slice(0, PANEL_PLATFORMS);
   const maxNet = Math.max(1, ...shown.map((p) => Math.max(0, p.all.net)));
-  const typeSlices = lead ? byType(activities, types, lead).slice(0, PANEL_TYPES) : [];
+  const typeSlices = lead ? byType(activities, types, lead, assets).slice(0, PANEL_TYPES) : [];
   const typeTotal = typeSlices.reduce((n, s) => n + s.amount, 0);
   const isCurrentMonth = month === new Date().toISOString().slice(0, 7);
 

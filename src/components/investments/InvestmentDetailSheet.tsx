@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Brush,
   Combine,
+  Scale,
   Type as TypeIcon,
   Wallet,
   CalendarClock,
@@ -29,6 +30,8 @@ import {
 import type { InvestmentActivityKind, InvestmentPlatform, ISODate, RecurringEntry } from '../../types';
 import { assetIndex, assetSummaries, distinctAssetCount, NO_ASSET, partFor } from '../../lib/investmentAssets';
 import { AssetDetailSheet, AssetFormSheet, AssetTable, RemovePlatformSheet } from './InvestmentManage';
+import { InvestmentReconcileSheet, type ReconcileStart } from './InvestmentReconcile';
+import { NO_TYPE, scopedActivities, scopeIsFiltered, type InvestmentScope } from '../../lib/investmentReconcile';
 import type { PlatformFocus } from './PlatformFormSheet';
 import {
   ACTIVITY_LABELS,
@@ -46,6 +49,7 @@ import {
   type Figures,
   type InvestmentOverview,
   type ResolvedType,
+  investmentOverview,
 } from '../../lib/investments';
 import { deleteActivity, removeType, reorderPlatforms, setPlatformStatus, showType, unlinkBatch } from '../../lib/investmentStore';
 import { setOccurrenceSkipped, softDelete } from '../../lib/store';
@@ -107,12 +111,31 @@ export default function InvestmentDetailSheet({
   const [addingAsset, setAddingAsset] = useState(false);
   const [removing, setRemoving] = useState<{ platform: InvestmentPlatform; mode: 'delete' | 'merge' } | null>(null);
   const [menu, setMenu] = useState(false);
-  const [platformFilter, setPlatformFilter] = useState(platformId ?? '');
+  const [platformFilter, setPlatformFilterRaw] = useState(platformId ?? '');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [fromFilter, setFromFilter] = useState<ISODate | ''>('');
+  const [toFilter, setToFilter] = useState<ISODate | ''>('');
+  const [reconciling, setReconciling] = useState<ReconcileStart | null>(null);
   const [error, setError] = useState<string | null>(null);
   const currencies = overview.currencies.length ? overview.currencies : [data.settings.currency];
   const [currency, setCurrency] = useState(() => (platformId ? (overview.platforms.find((p) => p.platform.id === platformId)?.currency ?? currencies[0]) : currencies[0]));
   const types = useMemo(() => investmentTypeList(data.investmentTypes), [data.investmentTypes]);
   const m = (c: number, cur = currency) => money(c, cur);
+  /** Choosing a platform also shows its currency, so the figures aren't empty. */
+  const setPlatformFilter = (id: string) => {
+    setPlatformFilterRaw(id);
+    const p = data.investmentPlatforms.find((x) => x.id === id);
+    if (p && overview.currencies.includes(p.currency)) setCurrency(p.currency);
+  };
+  // One scope for Overview and Breakdown. Every figure below is recomputed from the records inside it.
+  const scope: InvestmentScope = { platformId: platformFilter || null, typeId: typeFilter || null, currency: null, from: fromFilter, to: toFilter };
+  const filtered = scopeIsFiltered(scope);
+  const scopedData = useMemo<InvestUIData>(
+    () => (filtered ? { ...data, investmentActivities: scopedActivities(data, { platformId: platformFilter || null, typeId: typeFilter || null, currency: null, from: fromFilter, to: toFilter }) } : data),
+    [data, filtered, platformFilter, typeFilter, fromFilter, toFilter],
+  );
+  const scopedOverview = useMemo(() => (filtered ? investmentOverview(scopedData, todayISO(), undefined, platformFilter || undefined) : overview), [filtered, scopedData, overview, platformFilter]);
+  const startReconcile = (o: Partial<ReconcileStart> = {}) => setReconciling({ platformId: platformFilter || null, typeId: typeFilter || null, currency, to: toFilter || undefined, ...o });
 
   async function run(fn: () => Promise<unknown>) {
     setError(null);
@@ -167,6 +190,9 @@ export default function InvestmentDetailSheet({
                   <MenuItem icon={<FileText size={14} />} onClick={() => setTab('statement')}>
                     Export statement
                   </MenuItem>
+                  <MenuItem icon={<Scale size={14} />} onClick={() => startReconcile()}>
+                    Reconcile with platform
+                  </MenuItem>
                 </div>
               )}
             </div>
@@ -197,10 +223,26 @@ export default function InvestmentDetailSheet({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 sm:px-6">
+            {(tab === 'overview' || tab === 'breakdown') && (
+              <ScopeBar
+                data={data}
+                types={types}
+                platformId={platformFilter}
+                setPlatformId={setPlatformFilter}
+                typeId={typeFilter}
+                setTypeId={setTypeFilter}
+                from={fromFilter}
+                setFrom={setFromFilter}
+                to={toFilter}
+                setTo={setToFilter}
+                onReconcile={() => startReconcile()}
+              />
+            )}
             {tab === 'overview' && (
               <OverviewTab
-                data={data}
-                overview={overview}
+                data={scopedData}
+                overview={scopedOverview}
+                platformScoped={!!platformFilter}
                 types={types}
                 currency={currency}
                 currencies={currencies}
@@ -224,6 +266,7 @@ export default function InvestmentDetailSheet({
                 onLog={(id) => onLog({ platformId: id })}
                 onEdit={onEditPlatform}
                 onRemove={(platform, mode) => setRemoving({ platform, mode })}
+                onReconcile={(platform) => startReconcile({ platformId: platform.id, currency: platform.currency, typeId: null })}
                 onAdd={onAddPlatform}
                 onShowActivity={(id) => {
                   setPlatformFilter(id);
@@ -252,7 +295,7 @@ export default function InvestmentDetailSheet({
               />
             )}
             {tab === 'breakdown' && (
-              <BreakdownTab data={data} overview={overview} types={types} currency={currency} money={money} m={m} locale={locale} hidden={hidden} view={view} setView={setView} onOpenAsset={setAssetKey} onAddAsset={() => setAddingAsset(true)} />
+              <BreakdownTab data={scopedData} overview={scopedOverview} types={types} currency={currency} money={money} m={m} locale={locale} hidden={hidden} view={view} setView={setView} onOpenAsset={setAssetKey} onAddAsset={() => setAddingAsset(true)} />
             )}
             {tab === 'recurring' && <RecurringTab data={data} money={money} locale={locale} onLog={(entryId, dueDate) => onLog({ entryId, dueDate })} run={run} onChanged={onChanged} />}
             {tab === 'statement' && <StatementTab data={data} money={money} locale={locale} platformId={platformFilter} onExportPdf={onExportPdf} />}
@@ -282,6 +325,20 @@ export default function InvestmentDetailSheet({
               onEditActivity={(id) => onLog({ editingId: id })}
               onChanged={onChanged}
               onToast={onToast}
+            />
+          )}
+          {reconciling && (
+            <InvestmentReconcileSheet
+              data={data}
+              types={types}
+              money={money}
+              locale={locale}
+              start={reconciling}
+              onClose={() => setReconciling(null)}
+              onChanged={onChanged}
+              onToast={onToast}
+              onEditActivity={(id) => onLog({ editingId: id })}
+              onLink={(id) => onLink(id)}
             />
           )}
           {addingAsset && (
@@ -326,9 +383,11 @@ function OverviewTab({
   locale,
   onOpenAsset,
   onAllAssets,
+  platformScoped = false,
 }: {
   data: InvestUIData;
   overview: InvestmentOverview;
+  platformScoped?: boolean;
   types: ResolvedType[];
   currency: string;
   currencies: string[];
@@ -356,21 +415,43 @@ function OverviewTab({
         <Stat label="Net contributions" value={m(f?.net ?? 0)} hint="Money put in minus withdrawals. Not market value or cost basis." />
         <Stat label="Money put in" value={m(f?.putIn ?? 0)} hint="Direct investments, deposits and contributions from others." />
         <Stat label="Withdrawn" value={m(f?.withdrawn ?? 0)} hint="Taken out of platforms, before fees. Not income." />
-        <Stat label="Invested in purchases" value={m(f?.invested ?? 0)} hint="Direct investments, purchases from platform cash and contributions." />
+        <Stat label="Gross recorded purchases" value={m(f?.invested ?? 0)} hint="Everything recorded as bought. Sales are not subtracted. Not cost basis." />
         <Stat label="Yours" value={m(f?.yours ?? 0)} hint="Put in from your own accounts." />
-        <Stat label="From others" value={m(f?.fromOthers ?? 0)} hint="Employer matches and other contributions. Not your income." />
+        <Stat label="From others" value={m(f?.fromOthers ?? 0)} hint="External contributions: employer matches and others. Not your income." />
         <Stat label="This month" value={m(month?.putIn ?? 0)} hint="Money put in this calendar month." />
         <Stat label="This year" value={m(year?.putIn ?? 0)} hint="Money put in since January 1." />
-        <Stat label="Active platforms" value={String(overview.activePlatforms)} />
+        {!platformScoped && <Stat label="Active platforms" value={String(overview.activePlatforms)} />}
         <Stat label="Assets" value={String(assetCount)} hint="Different assets with recorded activity." />
         <Stat label="Fees" value={m(f?.fees ?? 0)} hint="Counted as spending when paid from a tracked account." />
         {(f?.dividends ?? 0) > 0 && <Stat label="Dividends and interest recorded" value={m(f!.dividends)} hint="Only what you entered. Not a return figure." />}
       </dl>
+      <details className="rounded-2xl border border-rule px-4 py-3 text-[12.5px]">
+        <summary className="cursor-pointer font-medium text-ink">How these compare with your platform’s figures</summary>
+        <dl className="mt-2 grid gap-x-6 gap-y-2 text-muted sm:grid-cols-2">
+          <div>
+            <dt className="font-medium text-ink">Gross recorded purchases</dt>
+            <dd>Everything you recorded buying. It never goes down when you sell.</dd>
+          </div>
+          <div>
+            <dt className="font-medium text-ink">A platform’s “invested”</dt>
+            <dd>Usually the cost of what you still hold. It drops when you sell, and may include reinvested dividends, rewards or free stock you haven’t recorded.</dd>
+          </div>
+          <div>
+            <dt className="font-medium text-ink">Net contributions</dt>
+            <dd>Money put in minus money withdrawn. A cash-flow figure, not a value.</dd>
+          </div>
+          <div>
+            <dt className="font-medium text-ink">Market value and gains</dt>
+            <dd>Not tracked here. No prices are looked up. Your platform shows them.</dd>
+          </div>
+        </dl>
+        <p className="mt-2 text-faint">To compare one platform and type line by line, use Reconcile above.</p>
+      </details>
 
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-2xl border border-rule p-4">
           <h3 className="mb-3 text-[13px] font-medium text-ink">Invested by type</h3>
-          <BarList rows={byType(acts, types, currency)} money={money} currency={currency} />
+          <BarList rows={byType(acts, types, currency, data.investmentAssets)} money={money} currency={currency} />
         </section>
         <section className="rounded-2xl border border-rule p-4">
           <h3 className="mb-3 text-[13px] font-medium text-ink">Net contributions by platform</h3>
@@ -441,6 +522,91 @@ function OverviewTab({
   );
 }
 
+/* ---------------------------------- Scope ---------------------------------- */
+
+/** Narrows Overview and Breakdown to a platform, type and dates. Currency is the switch beside the tabs. */
+function ScopeBar({
+  data,
+  types,
+  platformId,
+  setPlatformId,
+  typeId,
+  setTypeId,
+  from,
+  setFrom,
+  to,
+  setTo,
+  onReconcile,
+}: {
+  data: InvestUIData;
+  types: ResolvedType[];
+  platformId: string;
+  setPlatformId: (v: string) => void;
+  typeId: string;
+  setTypeId: (v: string) => void;
+  from: ISODate | '';
+  setFrom: (v: ISODate | '') => void;
+  to: ISODate | '';
+  setTo: (v: ISODate | '') => void;
+  onReconcile: () => void;
+}) {
+  const platforms = data.investmentPlatforms.filter((p) => !p.deleted);
+  const used = new Set(data.investmentActivities.filter((a) => !a.deleted).map((a) => a.typeId));
+  const typeOptions = types.filter((t) => !t.hidden || used.has(t.id));
+  const active = !!(platformId || typeId || from || to);
+  return (
+    <div className="mb-3 mt-1 rounded-2xl border border-rule p-2.5" role="group" aria-label="Filter investments">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
+        <select className={`${FIELD} text-[12.5px]`} value={platformId} onChange={(e) => setPlatformId(e.target.value)} aria-label="Show platform">
+          <option value="">All platforms</option>
+          {platforms.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+              {p.accountName ? ` · ${p.accountName}` : ''}
+              {p.status === 'archived' ? ' (archived)' : ''}
+            </option>
+          ))}
+        </select>
+        <select className={`${FIELD} text-[12.5px]`} value={typeId} onChange={(e) => setTypeId(e.target.value)} aria-label="Show type">
+          <option value="">All types</option>
+          {typeOptions.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+          <option value={NO_TYPE}>Type not set</option>
+        </select>
+        <input type="date" className={`${FIELD} text-[12.5px]`} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" title="From" />
+        <input type="date" className={`${FIELD} text-[12.5px]`} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" title="To" />
+        <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-1">
+          {active && (
+            <button
+              type="button"
+              className="text-[12px] text-faint hover:text-ink"
+              onClick={() => {
+                setPlatformId('');
+                setTypeId('');
+                setFrom('');
+                setTo('');
+              }}
+            >
+              Clear
+            </button>
+          )}
+          <button type="button" className={SMALL} onClick={onReconcile}>
+            <Scale size={12} aria-hidden="true" /> Reconcile
+          </button>
+        </div>
+      </div>
+      {active && (
+        <p className="mt-1.5 px-1 text-[11.5px] text-faint">
+          Every figure below counts only these records.{typeId ? ' Split purchases count only their parts of this type; cash deposits aren’t tied to a type and are left out.' : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /* --------------------------------- Platforms ------------------------------- */
 
 function PlatformsTab({
@@ -452,6 +618,7 @@ function PlatformsTab({
   onLog,
   onEdit,
   onRemove,
+  onReconcile,
   onAdd,
   onShowActivity,
   run,
@@ -464,6 +631,7 @@ function PlatformsTab({
   onLog: (id: string) => void;
   onEdit: (p: InvestmentPlatform, focus?: PlatformFocus) => void;
   onRemove: (p: InvestmentPlatform, mode: 'delete' | 'merge') => void;
+  onReconcile: (p: InvestmentPlatform) => void;
   onAdd: () => void;
   onShowActivity: (id: string) => void;
   run: (fn: () => Promise<unknown>) => Promise<void>;
@@ -540,6 +708,7 @@ function PlatformsTab({
                         p.platform.status === 'active'
                           ? { label: 'Archive', icon: <Archive size={14} />, onSelect: () => void run(() => setPlatformStatus(p.platform.id, 'archived')) }
                           : { label: 'Restore', icon: <RotateCcw size={14} />, onSelect: () => void run(() => setPlatformStatus(p.platform.id, 'active')) },
+                        { label: 'Reconcile with platform', icon: <Scale size={14} />, onSelect: () => onReconcile(p.platform) },
                         { label: 'Merge into another platform', icon: <Combine size={14} />, onSelect: () => onRemove(p.platform, 'merge'), disabled: !data.investmentPlatforms.some((x) => !x.deleted && x.id !== p.platform.id && x.currency === p.platform.currency), hint: `Needs another ${p.platform.currency} platform.` },
                         { label: 'Delete platform', icon: <Trash2 size={14} />, danger: true, onSelect: () => onRemove(p.platform, 'delete') },
                       ]}

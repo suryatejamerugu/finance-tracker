@@ -95,6 +95,7 @@ export function InvestmentsHub({
         onAddPlatform={() => setMode({ kind: 'platform', editing: null })}
         onLink={() => setMode({ kind: 'link' })}
         assetCount={assetCount}
+        assets={data.investmentAssets}
       />
 
       {detail && (

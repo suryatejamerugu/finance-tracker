@@ -188,7 +188,7 @@ export interface AssetSummary {
  * currencies). The same asset bought on two platforms is one row with a
  * per-platform breakdown. Purchases add up the split parts.
  */
-export function assetSummaries(acts: InvestmentActivity[], assets: InvestmentAsset[] = []): AssetSummary[] {
+export function assetSummaries(acts: InvestmentActivity[], assets: InvestmentAsset[] | undefined): AssetSummary[] {
   const index = assetIndex(assets);
   const texts = new Map<string, string>();
   const out = new Map<string, AssetSummary & { byPlatform: Map<string, { amount: Cents; count: number }> }>();
@@ -237,7 +237,7 @@ export function partFor(a: InvestmentActivity, key: string, index: AssetIndex): 
 }
 
 /** How many different assets have recorded activity (not counting "not specified"). */
-export function distinctAssetCount(acts: InvestmentActivity[], assets: InvestmentAsset[] = []): number {
+export function distinctAssetCount(acts: InvestmentActivity[], assets: InvestmentAsset[] | undefined): number {
   const index = assetIndex(assets);
   const keys = new Set<string>();
   for (const a of acts) if (ASSET_KINDS.has(a.kind)) for (const p of activityParts(a, index)) if (p.key) keys.add(p.key);
@@ -245,7 +245,7 @@ export function distinctAssetCount(acts: InvestmentActivity[], assets: Investmen
 }
 
 /** Recorded purchases of one asset per month, in one currency. */
-export function assetMonthly(acts: InvestmentActivity[], key: string, currency: string, months: ISOMonth[], assets: InvestmentAsset[] = []): Array<{ month: ISOMonth; amount: Cents; cumulative: Cents }> {
+export function assetMonthly(acts: InvestmentActivity[], key: string, currency: string, months: ISOMonth[], assets: InvestmentAsset[] | undefined): Array<{ month: ISOMonth; amount: Cents; cumulative: Cents }> {
   const index = assetIndex(assets);
   const per = new Map<ISOMonth, Cents>();
   for (const a of acts) {

@@ -30,6 +30,7 @@ import {
   duplicateType,
   investmentLinkId,
   investmentTypeList,
+  ledgerDrift,
   ledgerSignature,
   linkDraftProblem,
   occurrenceActivityId,
@@ -329,6 +330,29 @@ export async function setActivityAssets(id: string, as: AssetAssignment): Promis
     const fields = await assignmentFields(a.kind, a.amount, a.typeId, as);
     recordUndo('investmentActivities', id, a, 'edit');
     await db.investmentActivities.put({ ...a, ...fields, asset: fields.assetId || fields.allocations ? '' : a.asset, updatedAt: Date.now() });
+  });
+}
+
+/**
+ * Corrects an investment record to match the transaction behind it, after
+ * that transaction was edited in your history. Only the investment record
+ * changes: the transaction, balances and budget already reflect it. Refused
+ * unless the correction is a plain amount or date (no fees, conversion,
+ * split or partial link to reconcile by hand).
+ */
+export async function matchRecordToTransaction(id: string): Promise<{ amount: Cents; date: ISODate }> {
+  return db.transaction('rw', [db.investmentActivities, db.investmentPlatforms, db.accounts, db.expenses, db.incomes, db.transfers], async () => {
+    const a = await db.investmentActivities.get(id);
+    if (!a || a.deleted) throw new Error('That investment no longer exists.');
+    const [investmentPlatforms, accounts, expenses, incomes, transfers] = await Promise.all([db.investmentPlatforms.toArray(), db.accounts.toArray(), db.expenses.toArray(), db.incomes.toArray(), db.transfers.toArray()]);
+    const drift = ledgerDrift(a, { investmentPlatforms, accounts, expenses, incomes, transfers });
+    if (!drift) throw new Error('This record already matches its transaction.');
+    if (!drift.fixable) throw new Error('This one needs a look by hand: it has fees, a currency conversion, a split or a partial link. Edit the record instead.');
+    const amount = drift.amountDiffers ? drift.txAmount : a.amount;
+    if (!(amount > 0)) throw new Error('The transaction’s amount is not above zero.');
+    recordUndo('investmentActivities', id, a, 'edit');
+    await db.investmentActivities.put({ ...a, amount, date: drift.txDate, updatedAt: Date.now() });
+    return { amount, date: drift.txDate };
   });
 }
 
