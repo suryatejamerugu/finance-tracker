@@ -97,3 +97,41 @@ test('backup and restore round trip: same records, same figures; bad files chang
   await page.keyboard.press('Escape');
   expect(await figures()).toEqual(shown);
 });
+
+test('logging a bill from Upcoming writes one row, even on a double click and after a reload', async ({ page }) => {
+  await openDemo(page);
+  const occurrences = () =>
+    page.evaluate(async () => {
+      const conn: IDBDatabase = await new Promise((res) => { const r = indexedDB.open('ledgerlight-demo'); r.onsuccess = () => res(r.result); });
+      const all: Array<{ recurringId?: string; occurrence?: string; deleted: boolean }> = [];
+      for (const t of ['expenses', 'incomes', 'transfers']) {
+        all.push(...(await new Promise<typeof all>((res) => { const q = conn.transaction(t).objectStore(t).getAll(); q.onsuccess = () => res(q.result); })));
+      }
+      conn.close();
+      return all.filter((r) => r.recurringId && !r.deleted).map((r) => `${r.recurringId}@${r.occurrence}`);
+    });
+  const before = await occurrences();
+  await page.locator('#bills-title').scrollIntoViewIfNeeded();
+  await page.getByRole('radio', { name: '30 days' }).or(page.getByRole('button', { name: '30 days' })).first().click();
+  const list = page.getByRole('list', { name: 'Next 30 days' });
+  await list.getByRole('button', { name: 'Log', exact: true }).first().dblclick();
+  await expect.poll(async () => (await occurrences()).length).toBe(before.length + 1);
+  await page.reload();
+  await expect(page.getByText('Income − spending').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  const after = await occurrences();
+  expect(after.length).toBe(before.length + 1);
+  expect(new Set(after).size).toBe(after.length);
+});
+
+test('animated totals finish on the exact amount, to the cent', async ({ page }) => {
+  await openDemo(page);
+  const pairs = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[aria-hidden="true"] + .sr-only')]
+        .filter((sr) => /\d/.test(sr.textContent ?? ''))
+        .map((sr) => [sr.previousElementSibling?.textContent ?? '', sr.textContent ?? '']),
+    );
+  await expect.poll(async () => (await pairs()).filter(([shown, real]) => shown !== real), { timeout: 15_000 }).toEqual([]);
+  expect((await pairs()).length).toBeGreaterThan(3);
+});

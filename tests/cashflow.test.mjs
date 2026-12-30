@@ -68,4 +68,13 @@ const twice = cf.projectCashFlow({ ...input, incomes: [{ ...base, id: 'rec_pay_2
 eq('logged paycheck leaves expected income', twice.byCurrency.get('USD').expectedIn, 0);
 eq('card statement hidden when a recurring card payment is in the window', cf.projectCashFlow({ ...input, entries: [...entries, entry('cardpay', 'transfer', 30000, 16, 'chk', { toAccountId: 'card' })] }, today, 7).events.some((e) => e.source === 'card-statement'), false);
 eq('nothing configured, nothing projected', cf.projectCashFlow({ ...input, entries: [], cardsDue: new Map() }, today, 30).events, []);
+// Range edges: the 15-day window runs through Mar 25 (today + 15), so a bill on
+// the 25th is in it and one on the 26th is not.
+{
+  const edge = { ...input, entries: [entry('in15', 'expense', 1000, 25, 'chk'), entry('out16', 'expense', 1000, 26, 'chk')], cardsDue: new Map() };
+  const f = cf.projectCashFlow(edge, today, 15);
+  eq('15 days ends today + 15', f.to, '2027-03-25');
+  eq('day 15 included, day 16 not', f.events.map((e) => e.entry?.id), ['in15']);
+}
+
 process.exitCode = done();
