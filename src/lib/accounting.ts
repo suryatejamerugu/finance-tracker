@@ -433,6 +433,19 @@ export function canonicalAliases(
     const target = liveByKey.get(nameKey(r.name));
     if (target) out.set(r.id, target);
   }
+  // A row merged into one that was later deleted ends where that row now resolves,
+  // so "merged into an archived copy" reaches the live category too.
+  for (const [id, target] of out) {
+    let cur = target;
+    const seen = new Set([id, cur]);
+    while (out.has(cur)) {
+      const next = out.get(cur) as string;
+      if (seen.has(next)) break;
+      seen.add(next);
+      cur = next;
+    }
+    out.set(id, cur);
+  }
   return out;
 }
 

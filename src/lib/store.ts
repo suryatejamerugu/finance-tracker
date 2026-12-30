@@ -3,6 +3,7 @@ import { db, DEFAULT_SETTINGS } from './db';
 import { uid } from './money';
 import { recordUndo, type Soft } from './undo';
 import { occurrenceRowId } from './recurrence';
+import { suggestTransferKind } from './accounting';
 import { cleanName, nameKey, stableId, type NamedTable } from './names';
 import type {
   Account,
@@ -235,11 +236,24 @@ export interface TransferInput {
 const TRANSFER_OPTIONAL = ['kind', 'interest', 'fees', 'reversed', 'categoryId', 'funding', 'payer', 'payerTerms', 'toAmount', 'fxFee', 'fxRate', 'note', 'reference', 'recipient', 'paymentType'] as const;
 
 /** The optional classification fields, written only when they carry information. */
-function transferExtras(input: TransferInput) {
+/**
+ * What the ledger will treat the transfer as: the chosen kind, or the one the
+ * two account types imply (accounting.buildMovements reads it the same way).
+ * Interest and fees on a loan payment depend on it, so they are never dropped
+ * just because the suggested type was accepted rather than picked.
+ */
+async function effectiveTransferKind(input: Pick<TransferInput, 'kind' | 'fromAccountId' | 'toAccountId'>): Promise<TransferInput['kind']> {
+  if (input.kind) return input.kind;
+  const [from, to] = await Promise.all([input.fromAccountId ? db.accounts.get(input.fromAccountId) : undefined, input.toAccountId ? db.accounts.get(input.toAccountId) : undefined]);
+  const s = suggestTransferKind(from ?? null, to ?? null);
+  return s.ambiguous ? null : s.kind;
+}
+
+function transferExtras(input: TransferInput, kind: TransferInput['kind'] = input.kind) {
   const amount = Math.abs(input.amount);
   const toAmount = input.toAmount != null && input.toAmount > 0 ? Math.abs(input.toAmount) : null;
   const arrived = toAmount ?? amount;
-  const isLoan = input.kind === 'loan_repayment';
+  const isLoan = kind === 'loan_repayment';
   const interest = isLoan && input.interest ? Math.abs(input.interest) : 0;
   const fees = isLoan && input.fees ? Math.abs(input.fees) : 0;
   if (interest + fees > arrived) throw new Error('Interest and fees can’t be more than the payment itself.');
@@ -279,7 +293,7 @@ export async function addTransfer(input: TransferInput): Promise<void> {
     date: input.date,
     fromAccountId: input.fromAccountId,
     toAccountId: input.toAccountId,
-    ...transferExtras(input),
+    ...transferExtras(input, await effectiveTransferKind(input)),
     ...stamp(),
   });
 }
@@ -312,7 +326,7 @@ export async function updateTransfer(id: string, input: TransferInput): Promise<
     date: input.date,
     fromAccountId: input.fromAccountId,
     toAccountId: input.toAccountId,
-    ...transferExtras({ ...input, reversed: input.reversed ?? existing.reversed }),
+    ...transferExtras({ ...input, reversed: input.reversed ?? existing.reversed }, await effectiveTransferKind(input)),
     updatedAt: Date.now(),
   });
 }

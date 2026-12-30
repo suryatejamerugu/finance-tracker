@@ -15,6 +15,7 @@ import type {
 import type { IncomeCategory, InvestmentActivity } from '../types';
 import { monthOf, shiftMonth, toISODate } from './money';
 import { resolveDistinctColors } from './colors';
+import { nameKey } from './names';
 import { openOccurrences } from './recurrence';
 import {
   accountBalances,
@@ -652,10 +653,22 @@ export function spendingBreakdown(
     const bucket = m.spending > 0 ? gross : credits;
     bucket.set(key, (bucket.get(key) ?? 0) + Math.abs(m.spending));
   }
+  // Names shared by more than one slice get a qualifier, so two rows never read the same.
+  const liveNames = new Map<string, number>();
+  for (const id of gross.keys()) {
+    const c = byId.get(id);
+    if (c && !c.deleted) liveNames.set(nameKey(c.name), (liveNames.get(nameKey(c.name)) ?? 0) + 1);
+  }
+  const label = (id: string) => {
+    const c = byId.get(id);
+    if (!c) return 'Uncategorized';
+    if (c.deleted) return `${c.name} (archived)`;
+    return (liveNames.get(nameKey(c.name)) ?? 0) > 1 ? `${c.name} (duplicate)` : c.name;
+  };
   const slices = [...gross.entries()]
     .map(([id, cents]) => ({
       id,
-      name: byId.get(id)?.name ?? 'Uncategorized',
+      name: label(id),
       value: cents,
       credits: credits.get(id) ?? 0,
       color: byId.get(id)?.color ?? '#9A9DA3',

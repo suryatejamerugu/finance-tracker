@@ -1,3 +1,4 @@
+import { InfoTip } from './ui/InfoTip';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpDown, Check, GripVertical, Pencil, PieChart, Plus, Trash2 } from 'lucide-react';
 import type { Category, CategoryStatus, IncomeCategory, Settings } from '../types';
@@ -39,8 +40,11 @@ export function CategoryGallery({
   incomeCategories,
   onChanged,
   hideBalances,
+  notes,
 }: {
   statuses: CategoryStatus[];
+  /** Short explanations shown on a category's card, by category id. */
+  notes?: Map<string, string>;
   /** The dashboard's current currency lens — statuses are already scoped to it. */
   currency: string;
   settings: Settings;
@@ -280,6 +284,11 @@ export function CategoryGallery({
                           <div className={`text-[10.5px] ${state === 'over' ? 'text-over' : state === 'close' || (state === 'unbudgeted' && spent > 0) ? 'text-amber' : 'text-faint'}`}>
                             {STATE_LABEL[state]}
                             {s.category.kind && s.category.kind !== 'spending' && <span className="text-faint"> · {CATEGORY_KIND_LABELS[s.category.kind]}</span>}
+                            {isThis && !hideBalances && notes?.get(s.category.id) && (
+                              <span className="ml-1 inline-flex align-middle">
+                                <InfoTip label={`About ${s.category.name}`}>{notes.get(s.category.id)}</InfoTip>
+                              </span>
+                            )}
                           </div>
                         </div>
 

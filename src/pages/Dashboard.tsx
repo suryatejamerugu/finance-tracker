@@ -15,7 +15,7 @@ import {
   upcomingBills,
 } from '../lib/selectors';
 import { buildMovements } from '../lib/accounting';
-import { currentMonth, shiftMonth, todayISO } from '../lib/money';
+import { currentMonth, formatMoney, shiftMonth, todayISO } from '../lib/money';
 import { scrollToSection, useCommandHandler, useScrollSpy, type SectionId } from '../lib/commands';
 import { AddModal, type AddKind, type EditingRow } from '../components/AddModal';
 import { CategoriesModal } from '../components/CategoriesModal';
@@ -32,7 +32,7 @@ import { AlertChip, BudgetTile, MetricTile, NetFlowHero, type Fmt } from '../com
 import { FinancialOrbit, type OrbitDatum } from '../components/orbit/FinancialOrbit';
 import { LoansHub, type LoanRequest } from '../components/loans/LoansHub';
 import { InvestmentsHub, type InvestmentRequest } from '../components/investments/InvestmentsHub';
-import { investmentEntryMap } from '../lib/investments';
+import { investmentBudgetNotes, investmentEntryMap } from '../lib/investments';
 import type { PageProps } from './registry';
 
 const HISTORY_MONTHS = 6;
@@ -229,6 +229,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const netHistory = incomeHistory.map((v, i) => v - spendHistory[i]);
 
   const sheet = balanceSheet(accountStatuses, currency);
+  const budgetNotes = investmentBudgetNotes(data, categoryStatuses, month, currency, (c) => formatMoney(c, { currency, locale }));
   const savedTowardGoals = liveSavingsGoals
     .filter((g) => g.currency === currency)
     .reduce((t, g) => t + (g.accountId ? (allocations.get(g.id) ?? 0) : g.savedAmount), 0);
@@ -340,6 +341,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
             incomeCategories={liveIncomeCategories}
             onChanged={onChanged}
             hideBalances={hideBalances}
+            notes={budgetNotes}
           />
         </Cell>
 

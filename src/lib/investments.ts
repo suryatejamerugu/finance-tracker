@@ -1076,3 +1076,54 @@ export function reassignPlan(data: Pick<InvestmentData, 'investmentActivities' |
   else if (to && acts.some((a) => a.kind === 'move' && (a.toPlatformId === to.id || a.platformId === to.id))) problem = `There are moves between ${from.name} and ${to.name}. Delete those first, since a platform can’t move money to itself.`;
   return { activities: acts.length, recurring, ledgerRows: acts.filter((a) => a.managed && a.txId).length, problem };
 }
+
+/* ------------------------------ Budget notes ------------------------------ */
+
+/**
+ * Why an investment budget can show less than the month's recorded
+ * investments. Budgets read ledger rows: a historical or record-only entry has
+ * none, and a linked transaction keeps the category it already had. Nothing is
+ * reclassified here; this only explains the gap on the budget card.
+ */
+export function investmentBudgetNotes(
+  data: Pick<InvestmentData, 'categories' | 'expenses' | 'transfers' | 'investmentActivities' | 'investmentPlatforms' | 'investmentTypes' | 'settings'>,
+  statuses: Array<{ category: Category; expenseThisMonth: Cents }>,
+  month: ISOMonth,
+  currency: string,
+  money: (c: Cents) => string,
+): Map<string, string> {
+  const types = investmentTypeList(data.investmentTypes);
+  const fallback = defaultInvestmentCategory(data.categories, data.settings);
+  const platforms = new Map(data.investmentPlatforms.filter((p) => !p.deleted).map((p) => [p.id, p]));
+  const txCategory = (a: InvestmentActivity): string | null | undefined => {
+    if (!a.txTable || !a.txId) return undefined;
+    const rows: Array<{ id: string; deleted: boolean; categoryId?: string | null }> = a.txTable === 'expenses' ? data.expenses : a.txTable === 'transfers' ? data.transfers : [];
+    const tx = rows.find((r) => r.id === a.txId && !r.deleted);
+    return tx ? (tx.categoryId ?? null) : undefined;
+  };
+  const missed = new Map<string, { total: Cents; outside: Cents }>();
+  for (const a of data.investmentActivities) {
+    if (a.deleted || !INVESTING_KINDS_SET.has(a.kind) || a.funding === 'third_party' || a.currency !== currency || !a.date.startsWith(month)) continue;
+    const platform = platforms.get(a.platformId);
+    if (!platform) continue;
+    const cat = categoryFor(a.typeId ?? null, platform, types, fallback);
+    if (!cat) continue;
+    const m = missed.get(cat) ?? { total: 0, outside: 0 };
+    m.total += a.amount;
+    const counted = !a.historical && (a.managed || a.reclassify) && txCategory(a) === cat;
+    if (!counted) m.outside += a.amount;
+    missed.set(cat, m);
+  }
+  const out = new Map<string, string>();
+  for (const s of statuses) {
+    const m = missed.get(s.category.id);
+    if (!m || m.outside <= 0) continue;
+    out.set(
+      s.category.id,
+      `${money(m.total)} was recorded in Investments this month. ${money(m.outside)} of it isn’t counted in this budget: past entries, linked transactions and money from accounts not tracked here keep their own classification. Edit a linked transaction’s category if it belongs here.`,
+    );
+  }
+  return out;
+}
+
+const INVESTING_KINDS_SET: ReadonlySet<InvestmentActivity['kind']> = new Set(['invest', 'deposit']);
