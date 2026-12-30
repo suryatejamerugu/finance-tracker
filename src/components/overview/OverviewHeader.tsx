@@ -1,6 +1,6 @@
 import { navigate } from '../../lib/router';
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ClipboardCheck, ChevronRight, History, Landmark, MoreHorizontal, Plus, Shapes } from 'lucide-react';
+import { ChevronLeft, ClipboardCheck, ChevronRight, History, Landmark, MoreHorizontal, Plus, Shapes, SlidersHorizontal } from 'lucide-react';
 import { monthLabel } from '../../lib/money';
 import type { ISOMonth } from '../../types';
 import type { AddKind } from '../AddModal';
@@ -30,6 +30,7 @@ export function OverviewHeader({
   onAdd,
   onCategories,
   onHistory,
+  onCustomize,
 }: {
   month: ISOMonth;
   onShiftMonth: (delta: number) => void;
@@ -40,6 +41,7 @@ export function OverviewHeader({
   onAdd: (kind: AddKind) => void;
   onCategories: () => void;
   onHistory: () => void;
+  onCustomize: () => void;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -108,6 +110,15 @@ export function OverviewHeader({
             onChange={onCurrency}
           />
         )}
+        <button
+          type="button"
+          onClick={onCustomize}
+          aria-label="Customize dashboard"
+          title="Customize dashboard"
+          className="btn-glass press flex h-[38px] w-[38px] items-center justify-center rounded-full md:order-last"
+        >
+          <SlidersHorizontal size={16} aria-hidden="true" />
+        </button>
         <div className="hidden items-center gap-2 md:flex">
           <button
             type="button"

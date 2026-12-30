@@ -33,13 +33,13 @@ type ItemKey = SectionId | 'reports' | 'guide';
 
 const SECTIONS: Array<{ key: SectionId; label: string; icon: LucideIcon }> = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { key: 'activity', label: 'Activity', icon: ArrowLeftRight },
+  { key: 'activity', label: 'Recent activity', icon: ArrowLeftRight },
+  { key: 'bills', label: 'Upcoming payments', icon: CalendarClock },
   { key: 'budget', label: 'Budget', icon: PieChart },
   { key: 'wallet', label: 'Wallet', icon: WalletCards },
   { key: 'investments', label: 'Investments', icon: ChartNoAxesCombined },
   { key: 'loans', label: 'Loans', icon: HandCoins },
-  { key: 'goals', label: 'Goals', icon: Target },
-  { key: 'bills', label: 'Upcoming', icon: CalendarClock },
+  { key: 'goals', label: 'Savings goals', icon: Target },
 ];
 
 const PAGES: Array<{ key: 'reports' | 'guide'; href: string; label: string; icon: LucideIcon }> = [
@@ -221,11 +221,11 @@ export function FloatingDock({ onOpenAppearance, onOpenData }: { onOpenAppearanc
               <div className="grid grid-cols-3 gap-2.5">
                 {(
                   [
+                    { label: 'Upcoming payments', icon: CalendarClock, run: () => go('bills') },
                     { label: 'Budget', icon: PieChart, run: () => go('budget') },
                     { label: 'Investments', icon: ChartNoAxesCombined, run: () => go('investments') },
                     { label: 'Loans', icon: HandCoins, run: () => go('loans') },
                     { label: 'Goals', icon: Target, run: () => go('goals') },
-                    { label: 'Upcoming', icon: CalendarClock, run: () => go('bills') },
                     { label: 'Reports', icon: BarChart3, run: () => go('reports') },
                     { label: 'Monthly review', icon: ClipboardCheck, run: () => void navigate('/review') },
                     { label: 'Guide', icon: BookOpen, run: () => go('guide') },
@@ -278,7 +278,7 @@ function DockButton({
       data-dock-item
       data-key={itemKey}
       aria-label={label}
-      aria-current={active ? 'page' : undefined}
+      aria-current={active ? (itemKey === 'reports' || itemKey === 'guide' ? 'page' : 'location') : undefined}
       onClick={onClick}
       onMouseEnter={onHover}
       onFocus={onHover}

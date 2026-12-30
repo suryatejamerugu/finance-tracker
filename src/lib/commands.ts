@@ -11,7 +11,7 @@ import { isMinimalMotion } from './prefs';
  * dashboard has mounted and subscribed.
  */
 export type AddCommandKind = 'expense' | 'income' | 'transfer' | 'account';
-export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'investments' | 'loans' | 'goals' | 'bills';
+export type SectionId = 'overview' | 'activity' | 'budget' | 'wallet' | 'investments' | 'loans' | 'goals' | 'bills' | 'orbit' | 'breakdown';
 
 export type Command =
   /** `toAccountId` pre-selects the destination, e.g. a credit card for "Pay a card". */
@@ -32,7 +32,10 @@ export type Command =
    * the detail view (optionally on a platform), or the full list.
    */
   | { type: 'investment'; action: 'log' | 'historical' | 'link' | 'withdraw' | 'platform' | 'open' | 'all'; platformId?: string; entryId?: string; dueDate?: string }
-  | { type: 'section'; id: SectionId };
+  | { type: 'section'; id: SectionId }
+  /** Show one account in the wallet (from a transaction's details). */
+  | { type: 'account'; accountId: string }
+  | { type: 'customize' };
 
 type Handler = (cmd: Command) => void;
 

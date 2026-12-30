@@ -109,7 +109,7 @@ export function FinancialOrbit({
       />
 
       <div className="mt-2 grid flex-1 items-center gap-x-6 gap-y-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="relative -mx-2 h-[210px] sm:h-[250px] md:h-[300px]" role="img" aria-label="Orbit visualization of this month's income, spending, savings, accounts and debt. Exact figures are listed alongside.">
+        <div className="relative -mx-2 h-[190px] sm:h-[230px] md:h-[260px]" role="img" aria-label="Orbit visualization of this month's income, spending, savings, accounts and debt. Exact figures are listed alongside.">
           {use3D ? (
             <Suspense fallback={fallback}>
               <OrbitCanvas

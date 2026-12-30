@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, runCommand, test } from './helpers';
+import { expect, runCommand, test, showAllAccounts } from './helpers';
 
 /*
  * The audit's independent financial scenario, entered through the app's own
@@ -125,6 +125,7 @@ test('scenario: balances, liabilities, income, spending and cash reconcile throu
   });
 
   // Wallet.
+  await showAllAccounts(page);
   await expect(walletRow(page, 'Audit Checking')).toHaveAccessibleName(/balance \$1,460\.00/);
   await expect(walletRow(page, 'Audit Savings')).toHaveAccessibleName(/balance \$190\.00/);
   await expect(walletRow(page, 'Audit Card')).toHaveAccessibleName(/\$20\.00/);
@@ -153,6 +154,7 @@ test('scenario: balances, liabilities, income, spending and cash reconcile throu
   await edit.getByRole('button', { name: /Save changes/ }).click();
   await expect(edit).toBeHidden();
   await history.getByRole('button', { name: 'Close' }).click();
+  await showAllAccounts(page);
   await expect(walletRow(page, 'Audit Card')).toHaveAccessibleName(/\$70\.00/);
   await expect(walletRow(page, 'Audit Checking')).toHaveAccessibleName(/balance \$1,460\.00/);
   await expect(hero).toContainText('Spending $350.00');
@@ -162,12 +164,14 @@ test('scenario: balances, liabilities, income, spending and cash reconcile throu
   page.once('dialog', (d) => d.accept());
   await history.getByRole('button', { name: 'Delete Card payment' }).click();
   await history.getByRole('button', { name: 'Close' }).click();
+  await showAllAccounts(page);
   await expect(walletRow(page, 'Audit Checking')).toHaveAccessibleName(/balance \$1,610\.00/);
   await expect(walletRow(page, 'Audit Card')).toHaveAccessibleName(/\$220\.00/);
   await expect(hero).toContainText('Spending $350.00');
 
   // Reload: everything persisted once.
   await page.reload();
+  await showAllAccounts(page);
   await expect(walletRow(page, 'Audit Checking')).toHaveAccessibleName(/balance \$1,610\.00/);
   await expect(fact(page, 'Net cash')).toHaveText('+$700.00');
 });

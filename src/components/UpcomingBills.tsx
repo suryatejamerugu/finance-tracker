@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarClock, Check, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, Check, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Account, Category, Cents, Expense, Income, IncomeCategory, InvestmentActivity, RecurringEntry, Settings, Transfer } from '../types';
 import { CashFlowView } from './CashFlowView';
 import type { UpcomingBill } from '../lib/selectors';
@@ -18,6 +18,11 @@ const SORT_MODE_KEY = 'ft.billsSortMode';
 type Range = 'month' | '7' | '15' | '30';
 const RANGE_KEY = 'ft.billsRange';
 const occKey = (b: UpcomingBill) => `${b.entry.id}|${b.dueDate}`;
+/** Rows before "Show all". Overdue and due-today rows always show. */
+const LIST_LIMIT = 6;
+
+const RANK: Record<UpcomingBill['status'], number> = { overdue: 0, 'due today': 1, upcoming: 2 };
+const GROUP_LABEL: Record<UpcomingBill['status'], string> = { overdue: 'Overdue', 'due today': 'Due today', upcoming: 'Coming up' };
 
 const STATUS: Record<UpcomingBill['status'], { dot: string; text: string }> = {
   overdue: { dot: 'bg-over text-over animate-[pulse-ring_1.6s_ease-out_infinite]', text: 'text-over' },
@@ -87,6 +92,7 @@ export function UpcomingBills({
   const [editing, setEditing] = useState<RecurringEntry | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [logged, setLogged] = useState<Set<string>>(new Set());
+  const [showAll, setShowAll] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>(() => (localStorage.getItem(SORT_MODE_KEY) as SortMode | null) ?? 'due');
   const [range, setRangeState] = useState<Range>(() => {
     try {
@@ -146,9 +152,22 @@ export function UpcomingBills({
     onChanged();
   }
 
+  // Overdue first, then due today, then the rest, each by date.
+  const byDue = [...bills].sort((a, b) => RANK[a.status] - RANK[b.status] || a.dueDate.localeCompare(b.dueDate));
+  const counts = { overdue: bills.filter((b) => b.status === 'overdue').length, today: bills.filter((b) => b.status === 'due today').length };
   // Custom order is about entries, so it shows each entry's next open occurrence once.
-  const shown =
-    sortMode === 'custom' ? [...bills].filter((b, i, all) => all.findIndex((x) => x.entry.id === b.entry.id) === i).sort((a, b) => a.entry.order - b.entry.order) : bills;
+  const ordered =
+    sortMode === 'custom' ? [...bills].filter((b, i, all) => all.findIndex((x) => x.entry.id === b.entry.id) === i).sort((a, b) => a.entry.order - b.entry.order) : byDue;
+  const shown = showAll ? ordered : ordered.filter((b, i) => i < LIST_LIMIT || b.status !== 'upcoming');
+  const more = ordered.length - shown.length;
+  /** Loan and investment schedules open their own details; other entries open the entry. */
+  const openDetails = (entry: RecurringEntry) => {
+    const platformId = investmentForEntry?.get(entry.id);
+    const loanId = loanIdForEntry?.get(entry.id);
+    if (loanId) dispatchCommand({ type: 'loan', action: 'open', loanId });
+    else if (platformId) dispatchCommand({ type: 'investment', action: 'open', platformId });
+    else setEditing(entry);
+  };
   const presence = usePresence(shown, occKey, sortMode);
   const money = (bill: UpcomingBill) =>
     hideBalances
@@ -177,7 +196,15 @@ export function UpcomingBills({
           <Icon size={16} strokeWidth={2} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13.5px] font-medium text-ink" title={entry.name}>{entry.name}</span>
+          <button
+            type="button"
+            onClick={() => openDetails(entry)}
+            title={loanIdForEntry?.has(entry.id) ? `Open the ${entry.name} loan` : investmentForEntry?.has(entry.id) ? `Open the investment for ${entry.name}` : `Edit ${entry.name}`}
+            className="block max-w-full truncate text-left text-[13.5px] font-medium text-ink hover:text-brand hover:underline"
+          >
+            {entry.name}
+            {(loanIdForEntry?.has(entry.id) || investmentForEntry?.has(entry.id)) && <ExternalLink size={11} className="ml-1 inline align-[-1px] text-faint" aria-hidden="true" />}
+          </button>
           <span className={`block truncate text-[11.5px] ${STATUS[bill.status].text}`}>{relative(bill, today, locale)}</span>
         </span>
         <span className={`num shrink-0 text-[13.5px] font-semibold ${entry.type === 'income' ? 'text-under' : 'text-ink'}`}>{money(bill)}</span>
@@ -215,7 +242,7 @@ export function UpcomingBills({
         <CardHeader
           id="bills-title"
           eyebrow="Recurring"
-          title="Upcoming"
+          title="Upcoming payments"
           action={
             <button type="button" onClick={() => setCreating(true)} className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]">
               <Plus size={13} aria-hidden="true" /> New recurring entry
@@ -248,6 +275,13 @@ export function UpcomingBills({
           />
           )}
         </div>
+
+        {range === 'month' && (counts.overdue > 0 || counts.today > 0) && (
+          <p className="mt-3 flex flex-wrap gap-2 text-[12px]" role="status">
+            {counts.overdue > 0 && <span className="rounded-full bg-over-soft px-2.5 py-0.5 font-medium text-over">{counts.overdue} overdue</span>}
+            {counts.today > 0 && <span className="rounded-full bg-amber/15 px-2.5 py-0.5 font-medium text-amber">{counts.today} due today</span>}
+          </p>
+        )}
 
         {range !== 'month' && flow ? (
           <CashFlowView
@@ -311,7 +345,7 @@ export function UpcomingBills({
             Nothing due right now. Rent, subscriptions and paychecks you set up here appear when they come due. Nothing is logged until you click Log.
           </EmptyState>
         ) : sortMode === 'custom' ? (
-          <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto">
+          <div className="mt-3 space-y-2">
             <SortableList ids={shown.map((b) => b.entry.id)} onReorder={(ids) => void handleReorder(ids)}>
               {shown.map((bill) => (
                 <SortableRow key={bill.entry.id} id={bill.entry.id}>
@@ -321,17 +355,29 @@ export function UpcomingBills({
             </SortableList>
           </div>
         ) : (
-          <ol className="relative ml-2 mt-3 max-h-[380px] overflow-y-auto border-l border-rule pl-5 pr-1" aria-label="Bills by due date">
-            {presence.map(({ item: bill, key, state, index }) => (
+          <ol className="relative ml-2 mt-3 border-l border-rule pl-5 pr-1" aria-label="Bills by due date">
+            {presence.map(({ item: bill, key, state, index }, i) => (
               <li key={key} className={`relative pb-2.5 ${presenceClass(state)}`} style={{ ['--i' as string]: state === 'initial' ? index : 0 }}>
-                <span
-                  aria-hidden="true"
-                  className={`absolute -left-[26px] top-[22px] h-2.5 w-2.5 rounded-full ring-4 ring-[var(--color-raised)] ${STATUS[bill.status].dot}`}
-                />
-                {Row(bill, null)}
+                {(i === 0 || presence[i - 1].item.status !== bill.status) && (
+                  <span className={`mb-1.5 block text-[10.5px] font-medium uppercase tracking-[0.12em] ${bill.status === 'upcoming' ? 'text-faint' : STATUS[bill.status].text}`}>
+                    {GROUP_LABEL[bill.status]}
+                  </span>
+                )}
+                <div className="relative">
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -left-[26px] top-[18px] h-2.5 w-2.5 rounded-full ring-4 ring-[var(--color-raised)] ${STATUS[bill.status].dot}`}
+                  />
+                  {Row(bill, null)}
+                </div>
               </li>
             ))}
           </ol>
+        )}
+        {(more > 0 || showAll) && ordered.length > LIST_LIMIT && (
+          <button type="button" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll} className="btn-glass press mt-2 w-full rounded-full py-2 text-[12.5px] text-muted">
+            {showAll ? 'Show fewer' : `Show all ${ordered.length} (${more} more)`}
+          </button>
         )}
         </>
         )}

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, openDemo, runCommand, test } from './helpers';
+import { expect, openDemo, runCommand, test, showAllAccounts } from './helpers';
 
 const amounts = async (page: Page) => {
   await page.waitForTimeout(500);
@@ -51,6 +51,7 @@ test('backup and restore round trip: same records, same figures; bad files chang
     }, tables);
   const figures = async () => {
     await page.waitForTimeout(400);
+    await showAllAccounts(page);
     const wallet = await page.locator('#wallet-cards [aria-label]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
     const facts = await page.locator('dl dd').allInnerTexts();
     return { wallet, facts };

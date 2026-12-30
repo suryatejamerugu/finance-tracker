@@ -648,10 +648,20 @@ export interface Settings {
   categoryRules?: CategoryRule[];
   /** Investments: the default budget category investments count toward. Unset: the category named "Investment", if any. */
   investmentCategoryId?: string | null;
+  /**
+   * Presentation only: dashboard section order, visibility and collapsed
+   * sections. Stored with the settings so it is kept in backups and Drive
+   * sync. Optional: older data has none and gets the default layout
+   * (lib/dashboardLayout.ts normalizes whatever is stored).
+   */
+  dashboard?: DashboardLayout;
+  /** Presentation only: wallet view, pinned accounts and the compact preview. Never affects balances. */
+  wallet?: WalletPrefs;
   updatedAt: number;
 }
 
 import type { CategoryRule } from './lib/categorize';
+import type { DashboardLayout, WalletPrefs } from './lib/dashboardLayout';
 
 export const SCHEMA_VERSION = 12;
 

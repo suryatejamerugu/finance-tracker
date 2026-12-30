@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, openDemo, runCommand, test } from './helpers';
+import { expect, openDemo, runCommand, test, showAllAccounts } from './helpers';
 
 // Historical loan payments and linked transactions, in demo mode only: fictional data in its own database.
 const DEMO = 'ledgerlight-demo';
@@ -35,6 +35,7 @@ async function transactions(page: Page) {
 
 /** Balances of every non-loan account as the wallet shows them. */
 async function bankBalances(page: Page) {
+  await showAllAccounts(page);
   const labels = await page.locator('#wallet-cards [aria-label]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''));
   return labels.filter((l) => / balance /.test(l) && !/ loan, /i.test(l));
 }

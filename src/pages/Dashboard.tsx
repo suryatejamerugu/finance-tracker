@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { Maximize2 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_SETTINGS } from '../lib/db';
 import {
@@ -34,32 +35,90 @@ import { LoansHub, type LoanRequest } from '../components/loans/LoansHub';
 import { InvestmentsHub, type InvestmentRequest } from '../components/investments/InvestmentsHub';
 import { investmentBudgetNotes, investmentEntryMap } from '../lib/investments';
 import type { PageProps } from './registry';
+import { normalizeLayout, packRows, SECTIONS, toggle, type LayoutRow, type SectionKey } from '../lib/dashboardLayout';
+import { saveDashboardLayout } from '../lib/presentation';
+import { DashboardCustomizer } from '../components/DashboardCustomizer';
 
 const HISTORY_MONTHS = 6;
 
-/** A bento grid cell: owns its span, its scroll anchor (`sec-…`) and its scroll-spy section. */
-function Cell({
-  id,
-  section,
+/** The scroll anchor (`sec-…`) and dock section (scroll-spy) of each dashboard section. */
+const ANCHOR: Record<SectionKey, { id: SectionId | null; spy: SectionId }> = {
+  overview: { id: null, spy: 'overview' },
+  activity: { id: 'activity', spy: 'activity' },
+  bills: { id: 'bills', spy: 'bills' },
+  orbit: { id: 'orbit', spy: 'overview' },
+  breakdown: { id: 'breakdown', spy: 'overview' },
+  budget: { id: 'budget', spy: 'budget' },
+  wallet: { id: 'wallet', spy: 'wallet' },
+  investments: { id: 'investments', spy: 'investments' },
+  loans: { id: 'loans', spy: 'loans' },
+  goals: { id: 'goals', spy: 'goals' },
+};
+const KEY_OF_ANCHOR = new Map<SectionId, SectionKey>(
+  (Object.entries(ANCHOR) as Array<[SectionKey, { id: SectionId | null }]>).filter(([, a]) => a.id).map(([k, a]) => [a.id as SectionId, k]),
+);
+
+/** The section a command opens, so a hidden or collapsed one can be shown first. */
+function sectionOfCommand(cmd: Parameters<Parameters<typeof useCommandHandler>[0]>[0]): SectionKey | null {
+  switch (cmd.type) {
+    case 'section':
+      return cmd.id === 'overview' ? 'overview' : (KEY_OF_ANCHOR.get(cmd.id) ?? null);
+    case 'reconcile':
+    case 'account':
+      return 'wallet';
+    case 'loan':
+      return 'loans';
+    case 'investment':
+      return 'investments';
+    case 'new-goal':
+      return 'goals';
+    case 'new-recurring':
+      return 'bills';
+    default:
+      return null;
+  }
+}
+
+/** One dashboard section: its anchor and scroll-spy hook, and the note shown when it is normally hidden or collapsed. */
+function SectionFrame({
+  k,
   index,
+  note,
   className = '',
   children,
 }: {
-  id?: SectionId;
-  section?: SectionId;
+  k: SectionKey;
   index: number;
+  note?: ReactNode;
   className?: string;
   children: ReactNode;
 }) {
+  const a = ANCHOR[k];
   return (
     <div
-      id={id ? `sec-${id}` : undefined}
-      data-section={section ?? id}
-      className={`intro-rise min-w-0 scroll-mt-6 ${className}`}
+      id={a.id ? `sec-${a.id}` : undefined}
+      data-section={a.spy}
+      data-dashboard-section={k}
+      className={`intro-rise flex min-w-0 scroll-mt-6 flex-col ${className}`}
       style={{ ['--i' as string]: index }}
     >
-      {children}
+      {note}
+      <div className="flex min-h-0 flex-1 flex-col [&>*]:flex-1">{children}</div>
     </div>
+  );
+}
+
+/** A collapsed section: its name and one button to expand it. Its contents are not rendered. */
+function CollapsedSection({ k, onExpand }: { k: SectionKey; onExpand: () => void }) {
+  return (
+    <section aria-labelledby={`collapsed-${k}`} className="spatial flex items-center justify-between gap-3 px-5 py-3.5">
+      <h2 id={`collapsed-${k}`} className="truncate text-[15px] font-semibold text-ink">
+        {SECTIONS[k].label}
+      </h2>
+      <button type="button" onClick={onExpand} aria-expanded={false} className="btn-glass press inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]">
+        <Maximize2 size={12} aria-hidden="true" /> Expand
+      </button>
+    </section>
   );
 }
 
@@ -87,10 +146,41 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   const [dismissedOverspent, setDismissedOverspent] = useState<string | null>(null);
   const [dismissedUnbudgeted, setDismissedUnbudgeted] = useState<string | null>(null);
   const [currencyLens, setCurrencyLens] = useState(() => localStorage.getItem('ft.currencyLens') ?? '');
+  const [customizing, setCustomizing] = useState(false);
+  const [walletFocus, setWalletFocus] = useState<{ accountId: string; n: number } | null>(null);
+  // Sections shown for this visit although the saved layout hides or collapses them:
+  // the dock, search menu and other cards can always reach every section.
+  const [revealed, setRevealed] = useState<ReadonlySet<SectionKey>>(() => new Set());
+  const layoutRef = useRef<ReturnType<typeof normalizeLayout> | null>(null);
+  const revealedRef = useRef(revealed);
+  revealedRef.current = revealed;
+
+  /** Shows a hidden or collapsed section for this visit. True when it wasn't on screen yet. */
+  function reveal(k: SectionKey): boolean {
+    const l = layoutRef.current;
+    if (revealedRef.current.has(k)) return false;
+    // Before the layout has loaded, reveal anyway so a queued command still finds its section.
+    if (l && !l.hidden.includes(k) && !l.collapsed.includes(k)) return false;
+    revealedRef.current = new Set([...revealedRef.current, k]);
+    setRevealed(revealedRef.current);
+    return Boolean(l);
+  }
+  function goTo(id: SectionId) {
+    const k = id === 'overview' ? 'overview' : KEY_OF_ANCHOR.get(id);
+    if (k && reveal(k)) window.setTimeout(() => scrollToSection(id), 80);
+    else scrollToSection(id);
+  }
 
   useScrollSpy();
   useCommandHandler((cmd) => {
-    if (cmd.type === 'add') setModal({ kind: cmd.kind, toAccountId: cmd.toAccountId });
+    const target = sectionOfCommand(cmd);
+    const delayed = target ? reveal(target) : false;
+    const scrollToSection = (id: SectionId) => (delayed ? window.setTimeout(() => goTo(id), 80) : goTo(id));
+    if (cmd.type === 'customize') setCustomizing(true);
+    else if (cmd.type === 'account') {
+      setWalletFocus({ accountId: cmd.accountId, n: Date.now() });
+      scrollToSection('wallet');
+    } else if (cmd.type === 'add') setModal({ kind: cmd.kind, toAccountId: cmd.toAccountId });
     else if (cmd.type === 'categories') setCategoriesOpen(true);
     else if (cmd.type === 'history') {
       setHistoryQuery(cmd.query ?? '');
@@ -242,9 +332,169 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
   ];
 
   const fmt: Fmt = { currency, locale, hidden: hideBalances };
-  const reviewBudgets = () => scrollToSection('budget');
+  const reviewBudgets = () => goTo('budget');
   const overspentKey = `${month}:${summary.overspent}`;
   const unbudgetedKey = `${month}:${summary.unbudgeted}`;
+
+  const layout = normalizeLayout(settings.dashboard);
+  layoutRef.current = layout;
+  const shownLayout = { order: layout.order, hidden: layout.hidden.filter((k) => !revealed.has(k)) };
+  const collapsedNow = new Set(layout.collapsed.filter((k) => !revealed.has(k)));
+  const rows = packRows(shownLayout);
+
+  const persist = (next: Partial<typeof layout>) => void saveDashboardLayout({ ...layout, ...next });
+  const forget = (k: SectionKey) => setRevealed((r) => new Set([...r].filter((x) => x !== k)));
+  /** The note over a section that is normally hidden or collapsed but was opened from the dock or another card. */
+  const revealNote = (k: SectionKey) => {
+    const wasHidden = layout.hidden.includes(k) && revealed.has(k);
+    const wasCollapsed = layout.collapsed.includes(k) && revealed.has(k);
+    if (!wasHidden && !wasCollapsed) return undefined;
+    return (
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dashed border-rule px-3.5 py-2 text-[12px] text-faint">
+        <span>{wasHidden ? 'Hidden on your dashboard. Shown for now.' : 'Collapsed on your dashboard. Expanded for now.'}</span>
+        <span className="flex gap-1.5">
+          <button
+            type="button"
+            className="btn-glass press rounded-full px-3 py-1 text-[11.5px]"
+            onClick={() => persist(wasHidden ? { hidden: toggle(layout.hidden, k, false) } : { collapsed: toggle(layout.collapsed, k, false) })}
+          >
+            {wasHidden ? 'Keep it on the dashboard' : 'Keep it expanded'}
+          </button>
+          <button type="button" className="rounded-full px-3 py-1 text-[11.5px] hover:text-ink" onClick={() => forget(k)}>
+            {wasHidden ? 'Hide again' : 'Collapse again'}
+          </button>
+        </span>
+      </div>
+    );
+  };
+
+  const overviewSection = (
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-6 lg:grid-cols-12">
+      <NetFlowHero summary={summary} netHistory={netHistory} month={month} fmt={fmt} className="col-span-2 md:col-span-6 lg:col-span-6 lg:row-span-2" />
+      <MetricTile kind="income" value={summary.income} previous={summary.incomePrev} history={incomeHistory} fmt={fmt} index={1} className="col-span-1 md:col-span-3 lg:col-span-3" />
+      <MetricTile kind="spending" value={summary.spent} previous={summary.spentPrev} history={spendHistory} fmt={fmt} index={2} className="col-span-1 md:col-span-3 lg:col-span-3" />
+      <BudgetTile summary={summary} month={month} fmt={fmt} onReview={reviewBudgets} className="col-span-2 md:col-span-6 lg:col-span-6" />
+    </div>
+  );
+
+  const body: Record<SectionKey, () => ReactNode> = {
+    overview: () => overviewSection,
+    orbit: () => <FinancialOrbit data={orbitData} fmt={fmt} onNavigate={goTo} />,
+    breakdown: () => <SpendDonut breakdown={breakdown} currency={currency} settings={settings} hideBalances={hideBalances} />,
+    activity: () => (
+      <RecentActivity
+        expenses={data.expenses}
+        incomes={data.incomes}
+        transfers={data.transfers}
+        categories={liveCategories}
+        accounts={liveAccounts}
+        incomeCategories={liveIncomeCategories}
+        currency={currency}
+        homeCurrency={settings.currency}
+        settings={settings}
+        onChanged={onChanged}
+        onEdit={(kind, row) => setModal({ kind, editing: row })}
+        onViewAll={() => setHistoryOpen(true)}
+        hideBalances={hideBalances}
+        loanLinks={loanLinkIds(data)}
+        investmentLinks={investmentLinkIds(data)}
+      />
+    ),
+    bills: () => (
+      <UpcomingBills
+        bills={bills}
+        categories={liveCategories}
+        accounts={liveAccounts}
+        incomeCategories={liveIncomeCategories}
+        settings={settings}
+        onChanged={onChanged}
+        compact
+        hideBalances={hideBalances}
+        createRequest={recurringRequest}
+        loanIdForEntry={new Map(data.loans.filter((l) => !l.deleted && l.recurringId).map((l) => [l.recurringId as string, l.id]))}
+        investmentForEntry={investmentForEntry}
+        flow={{
+          entries: data.recurringEntries,
+          expenses: data.expenses,
+          incomes: data.incomes,
+          transfers: data.transfers,
+          investmentActivities: data.investmentActivities,
+          balances: new Map(accountStatuses.map((s) => [s.account.id, s.balance])),
+        }}
+      />
+    ),
+    budget: () => (
+      <CategoryGallery
+        statuses={categoryStatuses}
+        currency={currency}
+        settings={settings}
+        incomeCategories={liveIncomeCategories}
+        onChanged={onChanged}
+        hideBalances={hideBalances}
+        notes={budgetNotes}
+      />
+    ),
+    wallet: () => (
+      <DigitalWallet
+        statuses={accountStatuses}
+        expenses={data.expenses}
+        incomes={data.incomes}
+        transfers={data.transfers}
+        settings={settings}
+        goalsByAccount={goalsByAccount}
+        onChanged={onChanged}
+        hideBalances={hideBalances}
+        reconcileRequest={reconcileRequest}
+        focusRequest={walletFocus}
+      />
+    ),
+    investments: () => <InvestmentsHub data={data} month={month} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={investmentRequest} />,
+    loans: () => <LoansHub data={data} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={loanRequest} />,
+    goals: () => (
+      <SavingsGoals
+        goals={liveSavingsGoals}
+        settings={settings}
+        defaultCurrency={currency}
+        accounts={liveAccounts}
+        allocations={allocations}
+        onChanged={onChanged}
+        compact
+        hideBalances={hideBalances}
+        createRequest={goalRequest}
+      />
+    ),
+  };
+
+  let index = 0;
+  const section = (k: SectionKey, className = '') => (
+    <SectionFrame key={k} k={k} index={index++} note={revealNote(k)} className={className}>
+      {collapsedNow.has(k) ? <CollapsedSection k={k} onExpand={() => persist({ collapsed: toggle(layout.collapsed, k, false) })} /> : body[k]()}
+    </SectionFrame>
+  );
+  const SIDE_COLS: Record<number, string> = { 1: '', 2: 'md:grid-cols-2', 3: 'md:grid-cols-2 lg:grid-cols-3' };
+  const renderRow = (row: LayoutRow, i: number) => {
+    if (row.kind === 'full') return section(row.key);
+    if (!row.main) {
+      return (
+        <div key={`row-${i}`} data-layout-row="side" className={`grid items-start gap-3 sm:gap-4 ${SIDE_COLS[Math.min(3, row.side.length)]}`}>
+          {row.side.map((k) => section(k))}
+        </div>
+      );
+    }
+    if (!row.side.length) return section(row.main);
+    const stacked = row.side.length > 1;
+    const main = section(row.main, 'lg:col-span-7 lg:col-start-1 lg:row-start-1');
+    const side = (
+      <div key={`side-${i}`} className={`grid min-w-0 content-start gap-3 sm:gap-4 lg:col-span-5 lg:col-start-8 lg:row-start-1 ${stacked ? 'md:grid-cols-2 lg:grid-cols-1' : ''}`}>
+        {row.side.map((k) => section(k))}
+      </div>
+    );
+    return (
+      <div key={`row-${i}`} data-layout-row="pair" className={`grid gap-3 sm:gap-4 lg:grid-cols-12 ${stacked ? 'items-start' : ''}`}>
+        {row.sideFirst ? [side, main] : [main, side]}
+      </div>
+    );
+  };
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
@@ -258,6 +508,7 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
         onAdd={(kind) => setModal({ kind })}
         onCategories={() => setCategoriesOpen(true)}
         onHistory={() => setHistoryOpen(true)}
+        onCustomize={() => setCustomizing(true)}
       />
 
       {isEmpty && (
@@ -279,107 +530,11 @@ export function Dashboard({ onChanged, userLabel, hideBalances }: PageProps) {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-6 lg:grid-cols-12">
-        <NetFlowHero summary={summary} netHistory={netHistory} month={month} fmt={fmt} className="col-span-2 md:col-span-6 lg:col-span-6 lg:row-span-2" />
-        <MetricTile kind="income" value={summary.income} previous={summary.incomePrev} history={incomeHistory} fmt={fmt} index={1} className="col-span-1 md:col-span-3 lg:col-span-3" />
-        <MetricTile kind="spending" value={summary.spent} previous={summary.spentPrev} history={spendHistory} fmt={fmt} index={2} className="col-span-1 md:col-span-3 lg:col-span-3" />
-        <BudgetTile summary={summary} month={month} fmt={fmt} onReview={reviewBudgets} className="col-span-2 md:col-span-6 lg:col-span-6" />
-
-        <Cell section="overview" index={4} className="col-span-2 md:col-span-6 lg:col-span-7">
-          <FinancialOrbit data={orbitData} fmt={fmt} onNavigate={scrollToSection} />
-        </Cell>
-        <Cell section="overview" index={5} className="col-span-2 md:col-span-6 lg:col-span-5">
-          <SpendDonut breakdown={breakdown} currency={currency} settings={settings} hideBalances={hideBalances} />
-        </Cell>
-
-        <Cell id="activity" index={6} className="col-span-2 md:col-span-6 lg:col-span-7">
-          <RecentActivity
-            expenses={data.expenses}
-            incomes={data.incomes}
-            transfers={data.transfers}
-            categories={liveCategories}
-            accounts={liveAccounts}
-            incomeCategories={liveIncomeCategories}
-            currency={currency}
-            homeCurrency={settings.currency}
-            settings={settings}
-            onChanged={onChanged}
-            onEdit={(kind, row) => setModal({ kind, editing: row })}
-            onViewAll={() => setHistoryOpen(true)}
-            hideBalances={hideBalances}
-          />
-        </Cell>
-        <Cell id="bills" index={7} className="col-span-2 md:col-span-6 lg:col-span-5">
-          <UpcomingBills
-            bills={bills}
-            categories={liveCategories}
-            accounts={liveAccounts}
-            incomeCategories={liveIncomeCategories}
-            settings={settings}
-            onChanged={onChanged}
-            compact
-            hideBalances={hideBalances}
-            createRequest={recurringRequest}
-            loanIdForEntry={new Map(data.loans.filter((l) => !l.deleted && l.recurringId).map((l) => [l.recurringId as string, l.id]))}
-            investmentForEntry={investmentForEntry}
-            flow={{
-              entries: data.recurringEntries,
-              expenses: data.expenses,
-              incomes: data.incomes,
-              transfers: data.transfers,
-              investmentActivities: data.investmentActivities,
-              balances: new Map(accountStatuses.map((s) => [s.account.id, s.balance])),
-            }}
-          />
-        </Cell>
-
-        <Cell id="budget" index={8} className="col-span-2 md:col-span-6 lg:col-span-12">
-          <CategoryGallery
-            statuses={categoryStatuses}
-            currency={currency}
-            settings={settings}
-            incomeCategories={liveIncomeCategories}
-            onChanged={onChanged}
-            hideBalances={hideBalances}
-            notes={budgetNotes}
-          />
-        </Cell>
-
-        <Cell id="wallet" index={9} className="col-span-2 md:col-span-6 lg:col-span-7">
-          <DigitalWallet
-            statuses={accountStatuses}
-            expenses={data.expenses}
-            incomes={data.incomes}
-            transfers={data.transfers}
-            settings={settings}
-            goalsByAccount={goalsByAccount}
-            onChanged={onChanged}
-            hideBalances={hideBalances}
-            reconcileRequest={reconcileRequest}
-          />
-        </Cell>
-        <div className="col-span-2 grid content-start gap-3 sm:gap-4 md:col-span-6 md:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
-        <Cell id="investments" index={10} className="min-w-0">
-          <InvestmentsHub data={data} month={month} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={investmentRequest} />
-        </Cell>
-        <Cell id="loans" index={11} className="min-w-0">
-          <LoansHub data={data} hideBalances={hideBalances} defaultCurrency={currency} onChanged={onChanged} request={loanRequest} />
-        </Cell>
-        <Cell id="goals" index={12} className="min-w-0">
-          <SavingsGoals
-            goals={liveSavingsGoals}
-            settings={settings}
-            defaultCurrency={currency}
-            accounts={liveAccounts}
-            allocations={allocations}
-            onChanged={onChanged}
-            compact
-            hideBalances={hideBalances}
-            createRequest={goalRequest}
-          />
-        </Cell>
-        </div>
+      <div className="flex flex-col gap-3 sm:gap-4" data-testid="dashboard-sections">
+        {rows.map(renderRow)}
       </div>
+
+      {customizing && <DashboardCustomizer layout={layout} onClose={() => setCustomizing(false)} />}
 
       {modal && (
         <AddModal
@@ -453,5 +608,28 @@ function loanLinkNames(data: { accounts: Array<{ id: string; name: string }>; lo
   const loans = new Map(data.loans.filter((l) => !l.deleted).map((l) => [l.id, data.accounts.find((a) => a.id === l.accountId)?.name ?? 'Loan']));
   const out = new Map<string, string>();
   for (const e of data.loanEvents) if (!e.deleted && e.type === 'link' && e.txTable && e.txId && loans.has(e.loanId)) out.set(`${e.txTable}:${e.txId}`, loans.get(e.loanId) as string);
+  return out;
+}
+
+/** Transaction ("table:id") → the loan it is linked to or paid into, for the activity card's shortcuts. */
+function loanLinkIds(data: { loans: Array<{ id: string; accountId: string; deleted: boolean }>; loanEvents: Array<{ type: string; deleted: boolean; loanId: string; txTable?: string; txId?: string }>; transfers: Array<{ id: string; toAccountId: string | null; deleted: boolean }> }): Map<string, string> {
+  const live = data.loans.filter((l) => !l.deleted);
+  const byAccount = new Map(live.map((l) => [l.accountId, l.id]));
+  const ids = new Set(live.map((l) => l.id));
+  const out = new Map<string, string>();
+  for (const t of data.transfers) if (!t.deleted && t.toAccountId && byAccount.has(t.toAccountId)) out.set(`transfers:${t.id}`, byAccount.get(t.toAccountId) as string);
+  for (const e of data.loanEvents) if (!e.deleted && e.type === 'link' && e.txTable && e.txId && ids.has(e.loanId)) out.set(`${e.txTable}:${e.txId}`, e.loanId);
+  return out;
+}
+
+/** Transaction ("table:id") → the investment platform it was recorded on or linked to. */
+function investmentLinkIds(data: { investmentPlatforms: Array<{ id: string; deleted: boolean }>; investmentActivities: Array<{ deleted: boolean; platformId: string; txTable?: string | null; txId?: string | null; feeTxId?: string | null }> }): Map<string, string> {
+  const ids = new Set(data.investmentPlatforms.filter((p) => !p.deleted).map((p) => p.id));
+  const out = new Map<string, string>();
+  for (const a of data.investmentActivities) {
+    if (a.deleted || !ids.has(a.platformId)) continue;
+    if (a.txTable && a.txId) out.set(`${a.txTable}:${a.txId}`, a.platformId);
+    if (a.feeTxId) out.set(`expenses:${a.feeTxId}`, a.platformId);
+  }
   return out;
 }

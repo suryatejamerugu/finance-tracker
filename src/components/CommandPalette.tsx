@@ -20,6 +20,8 @@ import {
   Search,
   Shapes,
   Target,
+  Orbit,
+  SlidersHorizontal,
   Wallet,
   type LucideProps,
 } from 'lucide-react';
@@ -53,13 +55,16 @@ const to = (href: string) => () => void navigate(href);
 
 const NAVIGATION: Item[] = [
   { id: 'nav-overview', label: 'Overview', keywords: 'home dashboard', icon: LayoutGrid, run: go({ type: 'section', id: 'overview' }) },
-  { id: 'nav-activity', label: 'Activity', keywords: 'transactions recent', icon: ArrowLeftRight, run: go({ type: 'section', id: 'activity' }) },
+  { id: 'nav-activity', label: 'Recent activity', keywords: 'transactions recent', icon: ArrowLeftRight, run: go({ type: 'section', id: 'activity' }) },
   { id: 'nav-budget', label: 'Budget', keywords: 'categories limits', icon: PieChart, run: go({ type: 'section', id: 'budget' }) },
   { id: 'nav-wallet', label: 'Wallet', keywords: 'accounts cards balances', icon: Wallet, run: go({ type: 'section', id: 'wallet' }) },
   { id: 'nav-investments', label: 'Investments', keywords: 'invest stocks crypto mutual fund sip 401k ira brokerage platform', icon: ChartNoAxesCombined, run: go({ type: 'investment', action: 'all' }) },
   { id: 'nav-loans', label: 'Loans', keywords: 'debt mortgage student emi repayments', icon: HandCoins, run: go({ type: 'loan', action: 'all' }) },
   { id: 'nav-goals', label: 'Savings goals', keywords: 'targets', icon: Target, run: go({ type: 'section', id: 'goals' }) },
-  { id: 'nav-bills', label: 'Upcoming', keywords: 'bills recurring cash flow', icon: CalendarClock, run: go({ type: 'section', id: 'bills' }) },
+  { id: 'nav-orbit', label: 'Financial Orbit', keywords: '3d month glance', icon: Orbit, run: go({ type: 'section', id: 'orbit' }) },
+  { id: 'nav-breakdown', label: 'Spending breakdown', keywords: 'donut chart categories', icon: PieChart, run: go({ type: 'section', id: 'breakdown' }) },
+  { id: 'nav-customize', label: 'Customize dashboard', keywords: 'layout reorder hide show sections preset arrange', icon: SlidersHorizontal, run: go({ type: 'customize' }) },
+  { id: 'nav-bills', label: 'Upcoming payments', keywords: 'bills recurring cash flow due overdue', icon: CalendarClock, run: go({ type: 'section', id: 'bills' }) },
   { id: 'nav-history', label: 'Full history', keywords: 'ledger all transactions search export pdf csv', icon: History, run: go({ type: 'history' }) },
   { id: 'nav-reports', label: 'Reports', keywords: 'charts trends', icon: LineChart, run: to('/reports') },
   { id: 'nav-review', label: 'Monthly review', keywords: 'summary month report', icon: ClipboardCheck, run: to('/review') },

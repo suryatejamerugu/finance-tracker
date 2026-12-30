@@ -79,6 +79,9 @@ function useGoalCelebrations(reachedIds: string[]): Set<string> {
  * progress from that account's real balance and show which account. A goal
  * that crosses its target gets a one-time celebration.
  */
+/** Goals shown on the dashboard before "View all". */
+const COMPACT_LIMIT = 3;
+
 export function SavingsGoals({
   goals,
   settings,
@@ -86,6 +89,7 @@ export function SavingsGoals({
   accounts,
   allocations,
   onChanged,
+  compact,
   hideBalances,
   createRequest,
 }: {
@@ -108,6 +112,7 @@ export function SavingsGoals({
     if (createRequest) setCreating(true);
   }, [createRequest]);
   const [editing, setEditing] = useState<SavingsGoal | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const accountName = new Map(accounts.map((a) => [a.id, a.name]));
 
   const rows = goals.map((g) => {
@@ -124,8 +129,13 @@ export function SavingsGoals({
     onChanged();
   }
 
+  // On the dashboard only the first few goals show; reordering them keeps the rest after them.
+  const limited = compact && !showAll && rows.length > COMPACT_LIMIT;
+  const visible = limited ? rows.slice(0, COMPACT_LIMIT) : rows;
+
   async function handleReorder(nextIds: string[]) {
-    await reorder('savingsGoals', nextIds);
+    const rest = goals.map((g) => g.id).filter((id) => !nextIds.includes(id));
+    await reorder('savingsGoals', [...nextIds, ...rest]);
     onChanged();
   }
 
@@ -144,6 +154,17 @@ export function SavingsGoals({
         />
 
         {goals.length === 0 ? (
+          compact ? (
+            <div className="mt-4 flex items-center gap-3 rounded-2xl border border-dashed border-rule px-3.5 py-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand" aria-hidden="true">
+                <Target size={16} />
+              </span>
+              <p className="min-w-0 flex-1 text-[12.5px] text-muted">Set a target and track your progress.</p>
+              <button type="button" onClick={() => setCreating(true)} className="press shrink-0 rounded-full bg-brand-gradient px-3.5 py-1.5 text-[12px] font-medium text-on-cta">
+                Create a goal
+              </button>
+            </div>
+          ) : (
           <EmptyState
             icon={<Target size={18} />}
             action={
@@ -154,10 +175,11 @@ export function SavingsGoals({
           >
             Create a savings goal and track your progress.
           </EmptyState>
+          )
         ) : (
-          <div className="-mx-2 mt-4 max-h-[520px] overflow-y-auto">
-            <SortableList ids={goals.map((g) => g.id)} onReorder={handleReorder}>
-              {rows.map(({ g, saved, pct, reached }, i) => {
+          <div className={`-mx-2 mt-4 ${compact ? '' : 'max-h-[520px] overflow-y-auto'}`}>
+            <SortableList ids={visible.map((r) => r.g.id)} onReorder={handleReorder}>
+              {visible.map(({ g, saved, pct, reached }, i) => {
                 const money = (c: number) => formatMoney(c, { currency: g.currency, locale });
                 const linked = g.accountId ? accountName.get(g.accountId) : null;
                 const Icon = iconFor(g.icon);
@@ -224,6 +246,9 @@ export function SavingsGoals({
                             )}
                             <span className="num text-faint">of {hideBalances ? HIDDEN_AMOUNT : money(g.targetAmount)}</span>
                           </div>
+                          {!reached && !hideBalances && g.targetAmount > 0 && (
+                            <div className="num mt-0.5 text-[11px] text-faint">{money(Math.max(0, g.targetAmount - saved))} to go</div>
+                          )}
                           {linked && (
                             <div className="mt-1 inline-flex items-center gap-1 text-[10.5px] text-faint">
                               <Link2 size={10} aria-hidden="true" /> {linked}
@@ -244,6 +269,16 @@ export function SavingsGoals({
                 );
               })}
             </SortableList>
+            {compact && rows.length > COMPACT_LIMIT && (
+              <button
+                type="button"
+                onClick={() => setShowAll((v) => !v)}
+                aria-expanded={showAll}
+                className="btn-glass press mx-2 mt-2 w-[calc(100%-1rem)] rounded-full py-2 text-[12.5px] text-muted"
+              >
+                {showAll ? 'Show fewer goals' : `View all ${rows.length} goals`}
+              </button>
+            )}
           </div>
         )}
       </SpatialCard>

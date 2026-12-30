@@ -16,7 +16,7 @@ test('pages open from their addresses', async ({ page }) => {
   await page.goto('/review');
   await expect(page.getByText('Monthly review').first()).toBeVisible();
   await page.goto('/about');
-  await expect(page.getByRole('heading', { name: 'About Finance Tracker' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
   await expect(page.locator('main').getByRole('link', { name: 'Send feedback' })).toBeVisible();
 });
 

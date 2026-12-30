@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, Pencil, ReceiptText, Trash2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, HandCoins, Pencil, ReceiptText, Search, TrendingUp, Trash2, WalletCards } from 'lucide-react';
+import { dispatchCommand } from '../lib/commands';
 import type { Account, Category, Expense, Income, IncomeCategory, Settings, Transfer } from '../types';
 import { buildLedger, type LedgerEntry, type LedgerEntryType } from '../lib/ledger';
 import { dayLabel, formatMoney, HIDDEN_AMOUNT } from '../lib/money';
@@ -28,7 +29,8 @@ const TYPE_STYLE: Record<LedgerEntryType, { badge: string; icon: typeof ArrowUpR
   transfer: { badge: 'bg-brand-2 text-paper', icon: ArrowLeftRight, amount: 'text-brand-2' },
 };
 
-const COUNT = 14;
+/** Enough to see the last few days at a glance without pushing the rest of the dashboard down. */
+const COUNT = 8;
 
 /**
  * One chronological, filterable feed across expenses, income and transfers.
@@ -53,6 +55,8 @@ export function RecentActivity({
   onEdit,
   onViewAll,
   hideBalances,
+  loanLinks,
+  investmentLinks,
 }: {
   expenses: Expense[];
   incomes: Income[];
@@ -68,6 +72,10 @@ export function RecentActivity({
   onEdit: (kind: AddKind, row: EditingRow) => void;
   onViewAll: () => void;
   hideBalances?: boolean;
+  /** "table:id" → loan id, for the Open loan shortcut. */
+  loanLinks?: Map<string, string>;
+  /** "table:id" → investment platform id, for the Open investment shortcut. */
+  investmentLinks?: Map<string, string>;
 }) {
   const [tab, setTab] = useState<Tab>('All');
   const [open, setOpen] = useState<string | null>(null);
@@ -118,7 +126,7 @@ export function RecentActivity({
           {tab === 'All' ? 'Nothing logged yet. Use + in the dock to add your first expense.' : `No ${tab.toLowerCase()} logged in ${currency} yet.`}
         </EmptyState>
       ) : (
-        <ul className="-mx-2 mt-3 max-h-[440px] flex-1 overflow-y-auto pr-1" aria-label="Recent transactions">
+        <ul className="-mx-2 mt-3 flex-1" aria-label="Recent transactions">
           {presence.map(({ item: e, key, state, index }) => {
             const style = TYPE_STYLE[e.type];
             const expanded = open === key && state !== 'exit';
@@ -169,8 +177,9 @@ export function RecentActivity({
                       <Detail label="Date" value={dayLabel(e.date, locale)} />
                       <Detail label={e.type === 'income' ? 'Source' : e.type === 'expense' ? 'Category' : 'Type'} value={e.detail ?? (e.type === 'transfer' ? 'Transfer' : 'Uncategorised')} />
                       <Detail label={e.type === 'transfer' ? 'From → to' : 'Account'} value={e.account ?? 'No account'} />
-                      {e.note && <Detail label="Note" value={e.note} />}
-                      <div className="flex gap-2 pt-1 sm:col-span-2">
+                      {e.name.length > 32 && <Detail label="Description" value={e.name} wrap wide />}
+                      {e.note && <Detail label="Note" value={e.note} wrap wide />}
+                      <div className="flex flex-wrap gap-2 pt-1 sm:col-span-2">
                         <button
                           type="button"
                           tabIndex={expanded ? 0 : -1}
@@ -189,6 +198,38 @@ export function RecentActivity({
                         >
                           <Trash2 size={13} aria-hidden="true" /> Delete
                         </button>
+                        {(() => {
+                          const ref = `${TYPE_TABLE[e.type]}:${e.id}`;
+                          const loanId = loanLinks?.get(ref);
+                          const platformId = investmentLinks?.get(ref);
+                          const accountId = e.type === 'transfer' && loanId ? null : e.accountId;
+                          const link = 'press inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-muted hover:bg-raised/60 hover:text-ink';
+                          const tab = expanded ? 0 : -1;
+                          return (
+                            <>
+                              {accountId && (
+                                <button type="button" tabIndex={tab} className={link} onClick={() => dispatchCommand({ type: 'account', accountId })}>
+                                  <WalletCards size={13} aria-hidden="true" /> Open account
+                                </button>
+                              )}
+                              {e.detail && e.type !== 'transfer' && (
+                                <button type="button" tabIndex={tab} className={link} onClick={() => dispatchCommand({ type: 'history', query: e.detail ?? '' })}>
+                                  <Search size={13} aria-hidden="true" /> All in {e.detail}
+                                </button>
+                              )}
+                              {loanId && (
+                                <button type="button" tabIndex={tab} className={link} onClick={() => dispatchCommand({ type: 'loan', action: 'open', loanId })}>
+                                  <HandCoins size={13} aria-hidden="true" /> Open loan
+                                </button>
+                              )}
+                              {platformId && (
+                                <button type="button" tabIndex={tab} className={link} onClick={() => dispatchCommand({ type: 'investment', action: 'open', platformId })}>
+                                  <TrendingUp size={13} aria-hidden="true" /> Open investment
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -202,11 +243,11 @@ export function RecentActivity({
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({ label, value, wrap, wide }: { label: string; value: string; wrap?: boolean; wide?: boolean }) {
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0 ${wide ? 'sm:col-span-2' : ''}`}>
       <div className="text-[10.5px] uppercase tracking-[0.12em] text-faint">{label}</div>
-      <div className="truncate text-muted">{value}</div>
+      <div className={`text-muted ${wrap ? 'whitespace-pre-wrap break-words' : 'truncate'}`} title={wrap ? undefined : value}>{value}</div>
     </div>
   );
 }

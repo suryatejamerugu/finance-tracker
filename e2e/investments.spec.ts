@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, openDemo, test } from './helpers';
+import { expect, openDemo, test, showAllAccounts } from './helpers';
 
 // Investments, in demo mode only: fictional data in its own database.
 const DEMO = 'ledgerlight-demo';
@@ -36,6 +36,7 @@ async function transactions(page: Page) {
 
 /** An account's balance as the wallet shows it. */
 async function balance(page: Page, name: string) {
+  await showAllAccounts(page);
   const label = await page.locator(`#wallet-cards [aria-label^="${name},"]`).first().getAttribute('aria-label');
   return cents(label!.split(' balance ')[1]);
 }

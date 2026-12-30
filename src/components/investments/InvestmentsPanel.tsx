@@ -166,7 +166,9 @@ export function InvestmentsPanel({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
             <button type="button" onClick={onOpen} className="press inline-flex items-center gap-1 rounded-full px-1 text-[12.5px] font-medium text-brand hover:underline">
-              View all investments <ChevronRight size={14} aria-hidden="true" />
+              View all investments
+              {active.length > shown.length && <span className="font-normal text-faint">· {active.length} platforms</span>}
+              <ChevronRight size={14} aria-hidden="true" />
             </button>
             <span className="text-[11px] text-faint">Recorded amounts, not market value</span>
           </div>

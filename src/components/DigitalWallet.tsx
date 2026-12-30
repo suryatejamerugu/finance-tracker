@@ -1,6 +1,6 @@
 import { db } from '../lib/db';
-import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { ChevronDown, Layers, List, Pencil, Plus, Scale, Trash2, WalletCards } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { ChevronDown, Eye, EyeOff, Layers, List, Pencil, Pin, PinOff, Plus, Scale, Trash2, WalletCards } from 'lucide-react';
 import type { Account, AccountStatus, Expense, Income, Settings, Transfer } from '../types';
 import { formatMoney, HIDDEN_AMOUNT, shortDate, todayISO } from '../lib/money';
 import { reorder, softDelete, updateAccount } from '../lib/store';
@@ -11,10 +11,14 @@ import { CardHeader, EmptyState, SpatialCard } from './ui/SpatialCard';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { DragHandle, SortableList, SortableRow } from './dnd';
 import { EditNameColorModal } from './EditNameColorModal';
+import { accountGroup, ACCOUNT_GROUPS, normalizeWalletPrefs, walletPreview, type WalletPrefs } from '../lib/dashboardLayout';
+import { legacyWalletView, saveWalletPrefs } from '../lib/presentation';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
-type View = 'wallet' | 'list';
-const CARD_LIMIT = 8;
-const VIEW_KEY = 'ft.walletView';
+type View = WalletPrefs['view'];
+/** Accounts in the compact preview: enough to cover everyday accounts without a tall stack. */
+const PREVIEW_PHONE = 4;
+const PREVIEW = 5;
 const CARD_H = 196;
 const PEEK = 66;
 
@@ -119,6 +123,11 @@ function cardBackground(account: Account): CSSProperties {
  *
  * "List" switches to the compact list, which is also where accounts are
  * drag-reordered (the wallet follows that order).
+ *
+ * By default only a preview shows: pinned accounts first, then the rest in
+ * your order, leaving out any you hid from the preview. "Show all" lists
+ * every account, optionally grouped by type. Pins, the preview and grouping
+ * are presentation only: every account still counts in every total.
  */
 const ReconcileModal = lazy(() => import('./ReconcileModal').then((m) => ({ default: m.ReconcileModal })));
 
@@ -132,6 +141,7 @@ export function DigitalWallet({
   onChanged,
   hideBalances,
   reconcileRequest,
+  focusRequest,
 }: {
   statuses: AccountStatus[];
   expenses: Expense[];
@@ -144,6 +154,8 @@ export function DigitalWallet({
   hideBalances?: boolean;
   /** From the command menu: open reconciliation, optionally for one account. */
   reconcileRequest?: { accountId: string | null; n: number } | null;
+  /** From another card (a transaction's Open account): show this account and open its details. */
+  focusRequest?: { accountId: string; n: number } | null;
 }) {
   const { locale } = settings;
   const today = todayISO();
@@ -151,10 +163,34 @@ export function DigitalWallet({
   useEffect(() => {
     if (reconcileRequest) setReconciling({ accountId: reconcileRequest.accountId });
   }, [reconcileRequest]);
-  const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) as View | null) ?? 'wallet');
+  const prefs = normalizeWalletPrefs(settings.wallet, legacyWalletView());
+  // Shown at once on a click; saved to settings in the background.
+  const [viewNow, setViewNow] = useState<View | null>(null);
+  const view = viewNow ?? prefs.view;
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<Account | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const phone = useMediaQuery('(max-width: 639px)');
+  const rootRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    const id = focusRequest.accountId;
+    setShowAll(true);
+    setOpen(id);
+    setHighlight(id);
+    const t = window.setTimeout(() => {
+      const el = rootRef.current?.querySelector<HTMLElement>(`[data-account-id="${CSS.escape(id)}"]`);
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el?.focus({ preventScroll: true });
+    }, 120);
+    const clear = window.setTimeout(() => setHighlight(null), 2400);
+    return () => {
+      window.clearTimeout(t);
+      window.clearTimeout(clear);
+    };
+  }, [focusRequest]);
 
   const totalsByCurrency = new Map<string, number>();
   for (const s of statuses) totalsByCurrency.set(s.account.currency, (totalsByCurrency.get(s.account.currency) ?? 0) + s.balance);
@@ -164,18 +200,35 @@ export function DigitalWallet({
     cc: s.account.type === 'credit_card' ? creditCardStatus(s.account, s.balance, expenses, incomes, transfers, today) : null,
     allocated: goalsByAccount?.get(s.account.id) ?? 0,
   }));
-  // A long card stack is hard to scan: show the first few, the rest on request.
+  // A long card stack is hard to scan: show a preview, the rest on request.
   // An open card always stays visible.
-  const cardRows =
-    showAll || rows.length <= CARD_LIMIT + 1
-      ? rows
-      : rows.filter((r, i) => i < CARD_LIMIT || r.status.account.id === open);
+  const limit = phone ? PREVIEW_PHONE : PREVIEW;
+  const previewIds = new Set(walletPreview(rows.map((r) => r.status.account.id), prefs, limit));
+  const pinned = new Set(prefs.pinned);
+  const hiddenFromPreview = new Set(prefs.hidden.filter((id) => !pinned.has(id)));
+  const canCollapse = rows.some((r) => !previewIds.has(r.status.account.id));
+  const expanded = showAll || !canCollapse;
+  const shownRows = expanded ? rows : rows.filter((r) => previewIds.has(r.status.account.id) || r.status.account.id === open);
+  // The preview puts pinned accounts first; the full list keeps your order.
+  if (!expanded) shownRows.sort((a, b) => Number(pinned.has(b.status.account.id)) - Number(pinned.has(a.status.account.id)));
+  const grouped = expanded && prefs.grouped;
+  const groups: Array<{ key: string; label: string | null; rows: Row[] }> = grouped
+    ? ACCOUNT_GROUPS.map((g) => ({ key: g.key, label: g.label as string | null, rows: shownRows.filter((r) => accountGroup(r.status.account.type).key === g.key) })).filter((g) => g.rows.length)
+    : [{ key: 'all', label: null, rows: shownRows }];
+  const leftOut = rows.length - shownRows.length;
 
   const money = (c: number, cur: string) => (hideBalances ? HIDDEN_AMOUNT : formatMoney(c, { currency: cur, locale }));
 
   function changeView(v: View) {
-    setView(v);
-    localStorage.setItem(VIEW_KEY, v);
+    setViewNow(v);
+    void saveWalletPrefs({ view: v }).then(() => setViewNow(null));
+  }
+  function togglePin(id: string) {
+    void saveWalletPrefs({ pinned: pinned.has(id) ? prefs.pinned.filter((x) => x !== id) : [...prefs.pinned, id], hidden: prefs.hidden.filter((x) => x !== id) });
+  }
+  function togglePreview(id: string) {
+    const isHidden = hiddenFromPreview.has(id);
+    void saveWalletPrefs({ hidden: isHidden ? prefs.hidden.filter((x) => x !== id) : [...prefs.hidden, id], pinned: prefs.pinned.filter((x) => x !== id) });
   }
 
   async function remove(name: string, id: string) {
@@ -192,7 +245,7 @@ export function DigitalWallet({
   }
 
   const actions = (account: Account, tabbable: boolean) => (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       <button
         type="button"
         tabIndex={tabbable ? 0 : -1}
@@ -230,12 +283,41 @@ export function DigitalWallet({
       >
         <Trash2 size={12} aria-hidden="true" /> Delete
       </button>
+      <button
+        type="button"
+        tabIndex={tabbable ? 0 : -1}
+        onClick={(e) => {
+          e.stopPropagation();
+          togglePin(account.id);
+        }}
+        aria-pressed={pinned.has(account.id)}
+        aria-label={pinned.has(account.id) ? `Unpin ${account.name}` : `Pin ${account.name} to the top`}
+        title={pinned.has(account.id) ? 'Unpin' : 'Pin to the top of the wallet'}
+        className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]"
+      >
+        {pinned.has(account.id) ? <PinOff size={12} aria-hidden="true" /> : <Pin size={12} aria-hidden="true" />} {pinned.has(account.id) ? 'Unpin' : 'Pin'}
+      </button>
+      <button
+        type="button"
+        tabIndex={tabbable ? 0 : -1}
+        onClick={(e) => {
+          e.stopPropagation();
+          togglePreview(account.id);
+        }}
+        aria-pressed={hiddenFromPreview.has(account.id)}
+        aria-label={hiddenFromPreview.has(account.id) ? `Show ${account.name} in the wallet preview` : `Hide ${account.name} from the wallet preview`}
+        title="Only changes which cards show before Show all. The account still counts in every total."
+        className="btn-glass press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px]"
+      >
+        {hiddenFromPreview.has(account.id) ? <Eye size={12} aria-hidden="true" /> : <EyeOff size={12} aria-hidden="true" />}
+        {hiddenFromPreview.has(account.id) ? 'Show in preview' : 'Hide from preview'}
+      </button>
     </div>
   );
 
   return (
     <>
-      <SpatialCard aria-labelledby="wallet-title" className="flex h-full flex-col p-5 sm:p-6">
+      <SpatialCard ref={rootRef} aria-labelledby="wallet-title" className="flex h-full flex-col p-5 sm:p-6">
         <CardHeader
           id="wallet-title"
           eyebrow="Accounts"
@@ -273,9 +355,13 @@ export function DigitalWallet({
             </button>
           </EmptyState>
         ) : view === 'wallet' ? (
-          <>
-          <ul className="mt-5 flex flex-col pb-1" aria-label="Accounts" id="wallet-cards">
-            {cardRows.map((r, i) => {
+          <div id="wallet-cards" className="mt-5 space-y-4">
+          {groups.map((g) => (
+          <div key={g.key}>
+          {g.label && <h3 className="eyebrow mb-2">{g.label}</h3>}
+          <ul className="flex flex-col pb-1" aria-label={g.label ?? 'Accounts'}>
+            {g.rows.map((r, i) => {
+              const cardRows = g.rows;
               const { account } = r.status;
               const isOpen = open === account.id;
               const prevOpen = i > 0 && open === cardRows[i - 1].status.account.id;
@@ -300,6 +386,7 @@ export function DigitalWallet({
                 >
                   <div
                     data-tilt={isOpen || last ? '3' : undefined}
+                    data-account-id={account.id}
                     role="button"
                     tabIndex={0}
                     aria-expanded={isOpen}
@@ -311,7 +398,7 @@ export function DigitalWallet({
                         setOpen(isOpen ? null : account.id);
                       }
                     }}
-                    className="wallet-card group relative cursor-pointer overflow-hidden rounded-[22px] text-white shadow-[0_18px_40px_-18px_rgb(0_0_0/0.7)] outline-offset-4"
+                    className={`wallet-card group relative cursor-pointer overflow-hidden rounded-[22px] text-white shadow-[0_18px_40px_-18px_rgb(0_0_0/0.7)] outline-offset-4 ${highlight === account.id ? 'ring-2 ring-brand ring-offset-2 ring-offset-transparent' : ''}`}
                     style={{ height: CARD_H, ...cardBackground(account) }}
                   >
                     <Motif type={account.type} />
@@ -326,7 +413,11 @@ export function DigitalWallet({
                           </span>
                           <span className="min-w-0">
                             <span className="block truncate font-display text-[15px] font-semibold leading-tight" title={account.name}>{account.name}</span>
-                            <span className="block text-[10.5px] uppercase tracking-[0.14em] text-white/65">{meta.label}</span>
+                            <span className="flex items-center gap-1 text-[10.5px] uppercase tracking-[0.14em] text-white/65">
+                              {pinned.has(account.id) && <Pin size={10} aria-label="Pinned" />}
+                              {meta.label}
+                              {expanded && hiddenFromPreview.has(account.id) && <span className="normal-case tracking-normal">· not in preview</span>}
+                            </span>
                           </span>
                         </div>
                         <span className="shrink-0 text-right">
@@ -412,31 +503,28 @@ export function DigitalWallet({
               );
             })}
           </ul>
-          {rows.length > CARD_LIMIT + 1 && (
-            <button
-              type="button"
-              onClick={() => setShowAll((v) => !v)}
-              aria-expanded={showAll}
-              aria-controls="wallet-cards"
-              className="btn-glass press mt-3 w-full rounded-full py-2 text-[12.5px] text-muted"
-            >
-              {showAll ? 'Show fewer accounts' : `Show all ${rows.length} accounts`}
-            </button>
-          )}
-          </>
+          </div>
+          ))}
+          </div>
         ) : (
-          <div className="-mx-2 mt-4 max-h-[460px] overflow-y-auto">
-            <SortableList ids={rows.map((r) => r.status.account.id)} onReorder={handleReorder}>
-              {rows.map((r, i) => (
-                <SortableRow key={r.status.account.id} id={r.status.account.id}>
-                  {(handle) => (
-                    <div className="stagger-in group flex items-center gap-3 rounded-2xl px-2 py-2.5 hover:bg-raised/40" style={{ ['--i' as string]: i }}>
-                      <DragHandle {...handle} />
+          <div id="wallet-cards" className="-mx-2 mt-4 space-y-3">
+            {groups.map((g) => {
+              const sortable = expanded && !grouped;
+              const items = g.rows.map((r, i) => {
+                const row = (handle: Parameters<Parameters<typeof SortableRow>[0]['children']>[0] | null) => (
+                    <div
+                      data-account-id={r.status.account.id}
+                      tabIndex={-1}
+                      className={`stagger-in group flex items-center gap-3 rounded-2xl px-2 py-2.5 hover:bg-raised/40 ${highlight === r.status.account.id ? 'ring-2 ring-brand' : ''}`}
+                      style={{ ['--i' as string]: i }}
+                    >
+                      {handle && <DragHandle {...handle} label={`Drag ${r.status.account.name}`} />}
                       <IconBadge icon={accountIcon(r.status.account)} color={r.status.account.color} size={34} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14px] font-medium text-ink" title={r.status.account.name}>{r.status.account.name}</span>
                         <span className="block text-[11.5px] text-faint">
                           {accountTypeMeta(r.status.account.type).label}
+                          {expanded && hiddenFromPreview.has(r.status.account.id) && <> · not in preview</>}
                           {r.cc?.availableCredit != null && <> · {money(r.cc.availableCredit, r.status.account.currency)} available</>}
                           {!r.cc && r.allocated > 0 && <> · {money(r.allocated, r.status.account.currency)} to goals</>}
                         </span>
@@ -446,6 +534,28 @@ export function DigitalWallet({
                           ? `${money(r.cc.creditBalance, r.status.account.currency)} credit`
                           : money(r.cc ? r.cc.owed : r.status.balance, r.status.account.currency)}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => togglePin(r.status.account.id)}
+                        aria-pressed={pinned.has(r.status.account.id)}
+                        aria-label={pinned.has(r.status.account.id) ? `Unpin ${r.status.account.name}` : `Pin ${r.status.account.name} to the top`}
+                        title={pinned.has(r.status.account.id) ? 'Unpin' : 'Pin to the top of the wallet'}
+                        className={`${pinned.has(r.status.account.id) ? 'text-brand' : 'reveal text-faint'} p-2 -m-1 hover:text-brand`}
+                      >
+                        <Pin size={13} aria-hidden="true" />
+                      </button>
+                      {expanded && (
+                        <button
+                          type="button"
+                          onClick={() => togglePreview(r.status.account.id)}
+                          aria-pressed={hiddenFromPreview.has(r.status.account.id)}
+                          aria-label={hiddenFromPreview.has(r.status.account.id) ? `Show ${r.status.account.name} in the wallet preview` : `Hide ${r.status.account.name} from the wallet preview`}
+                          title="Only changes which accounts show before Show all. The account still counts in every total."
+                          className={`${hiddenFromPreview.has(r.status.account.id) ? 'text-brand' : 'reveal text-faint'} p-2 -m-1 hover:text-brand`}
+                        >
+                          {hiddenFromPreview.has(r.status.account.id) ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
+                        </button>
+                      )}
                       <button type="button" onClick={() => setReconciling({ accountId: r.status.account.id })} aria-label={`Reconcile ${r.status.account.name}`} title="Compare with a statement" className="reveal p-2 -m-1 text-faint hover:text-brand">
                         <Scale size={13} aria-hidden="true" />
                       </button>
@@ -456,12 +566,60 @@ export function DigitalWallet({
                         <Trash2 size={13} aria-hidden="true" />
                       </button>
                     </div>
+                );
+                return sortable ? (
+                  <SortableRow key={r.status.account.id} id={r.status.account.id}>
+                    {(handle) => row(handle)}
+                  </SortableRow>
+                ) : (
+                  <div key={r.status.account.id}>{row(null)}</div>
+                );
+              });
+              return (
+                <div key={g.key} role="group" aria-label={g.label ?? 'Accounts'}>
+                  {g.label && <h3 className="eyebrow mb-1 px-2">{g.label}</h3>}
+                  {sortable ? (
+                    <SortableList ids={g.rows.map((r) => r.status.account.id)} onReorder={handleReorder} labelOf={(id) => statuses.find((x) => x.account.id === id)?.account.name ?? 'Account'}>
+                      {items}
+                    </SortableList>
+                  ) : (
+                    items
                   )}
-                </SortableRow>
-              ))}
-            </SortableList>
+                </div>
+              );
+            })}
           </div>
         )}
+
+        {rows.length > 0 && (canCollapse || expanded) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {canCollapse && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAll((v) => !v);
+                  setOpen(null);
+                }}
+                aria-expanded={expanded}
+                aria-controls="wallet-cards"
+                className="btn-glass press flex-1 rounded-full px-4 py-2 text-[12.5px] text-muted"
+              >
+                {expanded ? 'Show fewer accounts' : `Show all ${rows.length} accounts${leftOut > 0 ? ` (${leftOut} more)` : ''}`}
+              </button>
+            )}
+            {expanded && rows.length > 2 && (
+              <button
+                type="button"
+                onClick={() => void saveWalletPrefs({ grouped: !prefs.grouped })}
+                aria-pressed={prefs.grouped}
+                className={`press rounded-full border px-3.5 py-2 text-[12px] ${prefs.grouped ? 'border-brand bg-brand-soft text-ink' : 'border-rule text-muted hover:text-ink'}`}
+              >
+                Group by type
+              </button>
+            )}
+          </div>
+        )}
+        {view === 'list' && expanded && grouped && <p className="mt-2 text-[11.5px] text-faint">Turn off grouping to drag accounts into a new order.</p>}
 
         {rows.length > 0 && (
           <button

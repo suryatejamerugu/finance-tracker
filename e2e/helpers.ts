@@ -73,3 +73,9 @@ export async function runCommand(page: Page, text: string) {
   await expect(dialog.getByRole('option').first()).toBeVisible();
   await page.keyboard.press('Enter');
 }
+
+/** The wallet shows a preview of a few accounts; this lists every one (no-op when they all fit). */
+export async function showAllAccounts(page: Page) {
+  const button = page.locator('#sec-wallet').getByRole('button', { name: /^Show all \d+ accounts/ });
+  if (await button.count()) await button.click();
+}
