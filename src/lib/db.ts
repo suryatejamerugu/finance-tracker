@@ -611,6 +611,8 @@ function overlay<T extends { id: string }>(rows: T[], changed: T[]): T[] {
  *    of resurrecting it.
  */
 export async function replaceWithSnapshot(snap: Snapshot): Promise<void> {
+  const problem = snapshotProblem(snap);
+  if (problem) throw new Error(problem);
   const homeCurrency = snap.settings?.currency ?? DEFAULT_SETTINGS.currency;
   const { incomes, newCategories } = normalizeIncomes(snap.incomes ?? [], snap.incomeCategories ?? []);
   const incoming: Record<(typeof TABLES)[number], Array<{ id: string; updatedAt: number; deleted?: boolean }>> = {
@@ -649,4 +651,29 @@ export function isSnapshot(value: unknown): value is Snapshot {
   if (!value || typeof value !== 'object') return false;
   const v = value as Partial<Snapshot>;
   return typeof v.schemaVersion === 'number' && Array.isArray(v.expenses);
+}
+
+/**
+ * Why a backup file can't be restored, or null when it can. Checked before
+ * anything is written, so a bad file never leaves a half-restored ledger:
+ * a newer app's backup (whose extra fields this version would drop), rows
+ * without an id, and amounts or dates that aren't valid.
+ */
+export function snapshotProblem(snap: Snapshot): string | null {
+  if (snap.schemaVersion > SCHEMA_VERSION) return 'This backup was made by a newer version of the app. Reload to update, then restore it. Nothing was changed.';
+  const money = ['expenses', 'incomes', 'transfers', 'investmentActivities'] as const;
+  const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  for (const t of [...money, 'accounts', 'categories', 'incomeCategories', 'savingsGoals', 'recurringEntries', 'loans', 'loanEvents', 'investmentPlatforms', 'investmentTypes', 'investmentAssets'] as const) {
+    const rows = (snap as unknown as Record<string, unknown>)[t];
+    if (rows === undefined) continue;
+    if (!Array.isArray(rows)) return `The backup's ${t} aren’t a list. Nothing was changed.`;
+    for (const r of rows as Array<Record<string, unknown>>) {
+      if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) return `A row in ${t} has no id. Nothing was changed.`;
+      if ((money as readonly string[]).includes(t)) {
+        if (!Number.isSafeInteger(r.amount)) return `A row in ${t} (${String(r.id).slice(0, 40)}) has an amount that isn’t a whole number of cents. Nothing was changed.`;
+        if (!isDate(r.date)) return `A row in ${t} (${String(r.id).slice(0, 40)}) has an invalid date. Nothing was changed.`;
+      }
+    }
+  }
+  return null;
 }

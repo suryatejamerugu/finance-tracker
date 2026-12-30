@@ -55,6 +55,7 @@ import type {
   Transfer,
 } from '../types';
 import { nameKey } from './names';
+import { csvCell } from './csv';
 import { investmentLinkId, linkId } from './accounting';
 import { activityAssetLabel, activityParts, assetIndex, assetSummaries, PURCHASE_KINDS, type AssetRef, type AssetSummary } from './investmentAssets';
 
@@ -974,10 +975,7 @@ export const occurrenceActivityId = (entryId: string, dueDate: ISODate) => `invo
 
 /* -------------------------------- Statement ------------------------------- */
 
-export const csvCell = (v: string | number) => {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+export { csvCell };
 export const plain = (c: Cents) => (c / 100).toFixed(2);
 
 /** CSV of investment activity (one platform or all), with the definitions in a header block. */

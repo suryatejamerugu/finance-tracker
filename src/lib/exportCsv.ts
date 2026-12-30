@@ -1,8 +1,6 @@
+import { csvCell } from './csv';
 import type { LedgerEntry } from './ledger';
 
-function csvCell(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
 
 export function ledgerToCsv(entries: LedgerEntry[]): string {
   // "Classification" is appended last so anything reading the older column order keeps working.

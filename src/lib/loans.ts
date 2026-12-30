@@ -34,6 +34,7 @@ import type {
   Transfer,
 } from '../types';
 import { isPastPayment, paymentParts, reflectedOf } from './accounting';
+import { csvCell } from './csv';
 import { addDays, dayNumber, effectiveDue, indexLogged, isoDate, lastDayOf, occurrencesBetween, occurrenceState, stepMonths } from './recurrence';
 
 /* --------------------------------- Labels --------------------------------- */
@@ -1014,7 +1015,6 @@ export function ledgerStatus(r: LoanLedgerRow): string {
 /** One CSV statement of a loan's history, oldest first. Amounts in the loan's currency, two decimals. */
 export function statementCsv(summary: LoanSummary, rows: LoanLedgerRow[]): string {
   const money = (c: Cents | null) => (c == null ? '' : (c / 100).toFixed(2));
-  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const head = ['Date', 'Due date', 'Type', 'Description', 'Total', 'Principal', 'Interest', 'Fees', 'Not allocated', 'Paid from', 'Principal after', 'Status', 'Recorded as', 'Reference', 'Notes'];
   const lines = [head.join(',')];
   for (const r of rows) {
@@ -1023,11 +1023,11 @@ export function statementCsv(summary: LoanSummary, rows: LoanLedgerRow[]): strin
     const recorded = r.record === 'manual' ? 'Past payment entered by hand' : r.record === 'link' ? 'Existing transaction linked' : 'Transaction';
     lines.push(
       [r.date, r.dueDate ?? '', r.kind, r.name, money(r.amount), money(r.kind === 'payment' && r.principalConfirmed ? r.principal : null), money(r.interest), money(r.fees), r.kind === 'payment' && r.unallocated ? money(r.unallocated) : '', source, money(r.balanceAfter), status, recorded, r.reference, r.note]
-        .map((v) => esc(String(v)))
+        .map(csvCell)
         .join(','),
     );
   }
-  return `# ${summary.account.name} (${summary.currency})\n${lines.join('\n')}\n`;
+  return `${csvCell(`# ${summary.account.name} (${summary.currency})`)}\n${lines.join('\n')}\n`;
 }
 
 /** Payments per month: principal, interest and fees, and payments with no split recorded. */

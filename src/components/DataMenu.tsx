@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { buildSnapshot, isSnapshot, replaceWithSnapshot } from '../lib/db';
+import { buildSnapshot, isSnapshot, replaceWithSnapshot, snapshotProblem } from '../lib/db';
 import { Sheet } from './Sheet';
 import type { Snapshot } from '../types';
 
@@ -35,6 +35,11 @@ export function DataMenu({ onChanged }: { onChanged: () => void }) {
       const parsed: unknown = JSON.parse(await file.text());
       if (!isSnapshot(parsed)) {
         setNotice("That file isn't a Finance Tracker backup. Nothing was changed.");
+        return;
+      }
+      const problem = snapshotProblem(parsed);
+      if (problem) {
+        setNotice(problem);
         return;
       }
       setPending(parsed);

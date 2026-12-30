@@ -74,4 +74,14 @@ const breakdown = (cats, expenses) => {
   eq('AUD-06 beyond safe precision is refused, not rounded', money.parseAmount('99999999999999.99'), null);
 }
 
+// AUD-07: CSV exports ran names and notes as spreadsheet formulas.
+{
+  const { csvCell } = load(resolve(here, '../src/lib/csv.ts'));
+  eq('AUD-07 formula is neutralized', ['=HYPERLINK("http://x","y")', '+1+1', '-2+3', '@SUM(A1)', '\t=1'].map(csvCell), ['"\'=HYPERLINK(""http://x"",""y"")"', "'+1+1", "'-2+3", "'@SUM(A1)", "'\t=1"]);
+  eq('AUD-07 amounts stay numeric', ['-12.50', '+3', '0.00', 'Coffee, beans', 'Line\nbreak'].map(csvCell), ['-12.50', '+3', '0.00', '"Coffee, beans"', '"Line\nbreak"']);
+  const exp = load(resolve(here, '../src/lib/exportCsv.ts'));
+  const csv = exp.ledgerToCsv([{ date: '2026-01-02', type: 'Expense', name: '=cmd|"/c calc"!A1', detail: '', account: '', note: '@x', amount: -1250, currency: 'USD', classification: 'Spending' }]);
+  eq('AUD-07 ledger CSV row', csv.split('\n')[1], `2026-01-02,Expense,"'=cmd|""/c calc""!A1",,,'@x,-12.50,USD,Spending`);
+}
+
 process.exit(done() ? 1 : 0);
