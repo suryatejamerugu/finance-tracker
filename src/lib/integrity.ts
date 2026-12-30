@@ -948,7 +948,7 @@ export function formatRepairReport(plan: RepairPlan): string {
     for (const m of g.members) {
       const refs = `${m.refs.expenses} expenses, ${m.refs.incomes} incomes, ${m.refs.transfers} transfers, ${m.refs.recurring} recurring`;
       const budgets = m.budgets ? Object.entries(m.budgets).map(([c, v]) => `${money(v, c)}`).join(', ') || 'no budget' : m.treatment;
-      L.push(`- ${m.id === g.canonicalId ? '**keep**' : m.deleted ? 'reconnect (deleted earlier)' : 'archive'} \`${m.id}\` "${m.name}" — ${refs}; ${budgets}`);
+      L.push(`- ${m.id === g.canonicalId ? '**keep**' : m.deleted ? 'reconnect (deleted earlier)' : 'archive'} \`${m.id}\` "${m.name}": ${refs}; ${budgets}`);
       const months = Object.entries(m.byMonth).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 3);
       if (months.length) L.push(`  - recent: ${months.map(([k, v]) => `${k.split(' ')[1]} ${money(v, k.split(' ')[0])}`).join(' · ')}`);
     }

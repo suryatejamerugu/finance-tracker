@@ -60,3 +60,19 @@ test('the dock never covers the end of the page', async ({ page }) => {
   });
   expect(gap).toBeGreaterThanOrEqual(0);
 });
+
+test('every form and sheet passes the accessibility check', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openDemo(page);
+  const commands = ['new expense', 'new income', 'new transfer', 'pay a credit card', 'new loan', 'log a loan payment', 'log an investment', 'record an investment withdrawal', 'add a past investment', 'link transactions to investments', 'new investment platform', 'new savings goal', 'new recurring entry', 'new account', 'new category', 'reconcile an account', 'investments', 'loans'];
+  const failures: string[] = [];
+  for (const c of commands) {
+    await page.goto('/');
+    await expect(page.getByText('Income − spending').first()).toBeVisible();
+    await runCommand(page, c);
+    await page.waitForTimeout(700);
+    const v = await axe(page);
+    if (v.length) failures.push(`${c}: ${v.join(', ')}`);
+  }
+  expect(failures).toEqual([]);
+});

@@ -643,7 +643,7 @@ export async function replaceWithSnapshot(snap: Snapshot): Promise<void> {
       await table.clear();
       await table.bulkPut([...incoming[t].map((r) => ({ ...r, updatedAt: now })), ...tombstones]);
     }
-    await db.settings.put({ ...(snap.settings ?? DEFAULT_SETTINGS), updatedAt: now });
+    await db.settings.put({ ...DEFAULT_SETTINGS, ...snap.settings, id: 'settings', updatedAt: now });
   });
 }
 

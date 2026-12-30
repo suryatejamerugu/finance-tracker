@@ -83,7 +83,7 @@ export function About() {
       <Section title="Recurring entries and cash flow">
         <p>
           Choose <Kbd>New recurring entry</Kbd> on the Upcoming card for rent, subscriptions, paychecks or regular transfers such as card payments and
-          savings. Entries can repeat monthly, yearly, weekly or every two weeks. A monthly entry on the 31st falls on the last day of shorter months.
+          savings. Entries can repeat weekly, every two weeks, monthly, every three months, every few months or yearly, or happen once. A monthly entry on the 31st falls on the last day of shorter months.
         </p>
         <p>
           Nothing is logged automatically. When an entry comes due, select <Kbd>Log</Kbd> to record it, or <Kbd>Log with changes</Kbd> if the amount or date
@@ -134,7 +134,7 @@ export function About() {
         </p>
         <p>
           Add a platform, then <Kbd>Log investment</Kbd>. Paid from an account you track, that account goes down once and the money counts toward your
-          Investment budget, not your spending. Paid from an account you don't track, or by an employer, no balance of yours changes. Withdrawals back to
+          Investment budget, not your spending. Paid from an account you don't track, or by an employer, no balance of yours changes and your budget is not affected. Withdrawals back to
           your account are not income, and fees are spending.
         </p>
         <p>
